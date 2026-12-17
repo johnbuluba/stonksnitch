@@ -1,7 +1,5 @@
-__pycache__/
-*.pyc
-.venv/
+/stonksnitch
+/dist/
 .env
-*.egg-info/
-dist/
-.pytest_cache/
+*.test
+coverage.out
