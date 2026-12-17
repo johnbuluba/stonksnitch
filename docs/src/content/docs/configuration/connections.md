@@ -29,8 +29,9 @@ connections:
 | `secrets` | The keys the broker needs. On the left is the key's name, which is fixed per broker; on the right the **name of the environment variable** that holds the key, which you choose. |
 
 :::caution
-Do not rename a connection casually: everything stored is filed under its name, so a
-renamed connection starts again as a new, empty one.
+Choose the name once. Everything stored is filed under it, so a renamed connection
+starts again as a new one, while the figures stored under the old name stay in the
+overview: the account would be counted twice.
 :::
 
 ## What each broker needs
@@ -68,4 +69,5 @@ page and `stonksnitch config check` say which variable is missing.
 - **Add** a connection to the file and restart the service. Its first sync starts
   right away.
 - **Remove** a connection from the file and it is no longer synced. What was already
-  stored stays in the database.
+  stored stays in the database, and **its last figures stay in the overview and the
+  totals**: nothing is deleted for you.

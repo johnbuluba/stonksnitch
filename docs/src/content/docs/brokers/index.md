@@ -9,7 +9,7 @@ settings. stonksnitch never asks for your password and cannot trade.
 | Broker | `kind` | Key you need | Goes back |
 |---|---|---|---|
 | [Interactive Brokers](/stonksnitch/brokers/interactive-brokers/) | `ibkr` | a Flex Query id and a Flex Web Service token | 365 days, or everything with `opened_on` |
-| [Freedom24](/stonksnitch/brokers/freedom24/) | `freedom24` | an API key pair (public and private) | everything the API has |
+| [Freedom24](/stonksnitch/brokers/freedom24/) | `freedom24` | an API key pair (public and private) | everything the API returns |
 | [eToro](/stonksnitch/brokers/etoro/) | `etoro` | an API key and a user key with Read permission | one year by API; everything with the account statement |
 
 ## What each broker provides

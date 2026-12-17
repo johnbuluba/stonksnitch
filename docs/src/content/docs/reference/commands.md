@@ -13,7 +13,7 @@ The image's entrypoint is the `stonksnitch` binary. In a container it is at
 | `stonksnitch normalise [--rebuild]` | read stored answers not yet turned into records; with `--rebuild`, empty the derived data and read all of them again |
 | `stonksnitch config check` | print the effective configuration with secrets masked, and each connection's state |
 | `stonksnitch migrate up` | apply pending database migrations |
-| `stonksnitch migrate down` | roll back the last applied group of migrations |
+| `stonksnitch migrate down` | roll back the last applied group of migrations (for development) |
 | `stonksnitch migrate status` | list applied and pending migrations |
 | `stonksnitch version` | print the version |
 
@@ -24,8 +24,8 @@ variable `STONKSNITCH_CONFIG` is used.
 
 - **`sync` is safe beside a running service.** A connection is only ever synced by one
   process at a time.
-- **`serve` and `sync` apply migrations themselves.** You need `migrate` only to look,
-  or to go back.
+- **`serve` and `sync` apply migrations themselves.** You need `migrate` only to
+  look.
 - **`normalise --rebuild` loses nothing.** It makes the positions, cash, totals and
   transactions again from the stored broker answers, which are never touched. Use it
   if the derived data ever looks wrong.

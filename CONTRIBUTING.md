@@ -39,6 +39,12 @@ Without the variable the database tests are skipped; CI runs them, with
 parts and has a section on adding a broker. A broker module may only read: every request
 goes through the client that refuses anything not on its list.
 
+## Building the image
+
+The image is built with [ko](https://ko.build), not a Dockerfile
+([`.ko.yaml`](.ko.yaml)): `VERSION=dev ko build --local ./cmd/stonksnitch`
+makes one in your local Docker (`task image`).
+
 ## Documentation
 
 The user documentation is the site under `docs/` (Starlight, published to

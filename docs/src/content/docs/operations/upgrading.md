@@ -34,10 +34,10 @@ the chart's `appVersion` always carry the same version.
 
 ## Going back
 
-The stored broker answers are never changed by an upgrade, so the data that matters is
-safe. Going back to an older image may need its database migrations rolled back first
-(`stonksnitch migrate down`, run with the **newer** version). Taking a database backup
-before an upgrade is the simpler safety net.
+An older version may not start on a database that a newer one has already migrated.
+The dependable way back is a **database backup taken before the upgrade**: restore it
+and run the older image. The stored broker answers themselves are never changed by an
+upgrade.
 
 ## Checking a release
 
