@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.13.0](https://github.com/johnbuluba/stonksnitch/compare/v0.12.0...v0.13.0) (2026-12-17)
+
+
+### Features
+
+* **api:** transactions say when the limit cut the list short ([50f1f9e](https://github.com/johnbuluba/stonksnitch/commit/50f1f9e9d696b7556d0bafb38f645e36e5ff158f))
+
+
+### Bug Fixes
+
+* a connection removed from the configuration leaves every figure ([50f1f9e](https://github.com/johnbuluba/stonksnitch/commit/50f1f9e9d696b7556d0bafb38f645e36e5ff158f))
+* a failed connection is tried again at once after its key or settings changed ([50f1f9e](https://github.com/johnbuluba/stonksnitch/commit/50f1f9e9d696b7556d0bafb38f645e36e5ff158f))
+
 ## [0.12.0](https://github.com/johnbuluba/stonksnitch/compare/v0.11.0...v0.12.0) (2026-12-17)
 
 
