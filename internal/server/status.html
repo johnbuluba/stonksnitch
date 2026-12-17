@@ -21,6 +21,10 @@
   .state { font-weight: 600; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); } .idle { color: var(--muted); }
   .detail { font-size: .85rem; overflow-wrap: anywhere; }
+  h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+  form { margin-top: 1.25rem; }
+  form.login { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+  input, button { font: inherit; padding: .35rem .6rem; }
   footer { color: var(--muted); font-size: .8rem; margin-top: 1.5rem; }
   .empty { color: var(--muted); padding: 2rem 0; }
 </style>
@@ -46,6 +50,39 @@
 </table>
 {{else}}
 <p class="empty">No connections are configured yet. Add one to the configuration file and restart.</p>
+{{end}}
+{{if .Overview}}
+<h2>Accounts</h2>
+{{if .Overview.Rows}}
+<table>
+<thead><tr><th>Account</th><th>Positions</th><th>Cash</th><th>Total (EUR)</th><th>Broker's total (EUR)</th><th>Difference</th><th>As of</th></tr></thead>
+<tbody>
+{{range .Overview.Rows}}
+<tr>
+  <td><div class="name">{{.Connection}}</div><div class="sub">{{.Account}} · {{.Positions}} positions</div></td>
+  <td class="num">{{.PositionsEUR}}</td>
+  <td class="num">{{.CashEUR}}</td>
+  <td class="num name">{{.Total}}</td>
+  <td class="num">{{.Broker}}</td>
+  <td class="num {{.DiffTone}}">{{.Difference}}</td>
+  <td class="when">{{.AsOf}}</td>
+</tr>
+{{end}}
+<tr><td class="name">All accounts</td><td></td><td></td><td class="num name">{{.Overview.Total}}</td><td></td><td></td><td></td></tr>
+</tbody>
+</table>
+{{if .Overview.Unpriced}}<p class="sub">{{.Overview.Unpriced}} holdings are in a currency without an ECB rate and are not in the euro figures.</p>{{end}}
+{{else}}
+<p class="empty">No positions have been read yet.</p>
+{{end}}
+<form method="post" action="/logout"><button>Log out</button></form>
+{{else if .CanLogIn}}
+<form method="post" action="/login" class="login">
+  <label for="token">Log in with the read token to see account values</label>
+  <input id="token" name="token" type="password" autocomplete="current-password" required>
+  <button>Log in</button>
+  {{if .LoginFailed}}<span class="bad">That token is not valid.</span>{{end}}
+</form>
 {{end}}
 <footer>stonksnitch {{.Version}} · times in UTC · as of {{.Now}}</footer>
 </body>

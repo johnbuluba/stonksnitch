@@ -45,6 +45,8 @@ type Raw interface {
 type Deps struct {
 	Engine Engine
 	Raw    Raw
+	// Data is the normalised data; nil leaves the money endpoints out.
+	Data Data
 	// ReadToken and AdminToken are the API's bearer tokens. An empty token
 	// matches nothing: without tokens the API is closed.
 	ReadToken  string
@@ -106,6 +108,15 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/v1/sync", s.auth(admin, s.sync))
 	mux.HandleFunc("GET /api/v1/raw", s.auth(admin, s.rawList))
 	mux.HandleFunc("GET /api/v1/raw/{id}", s.auth(admin, s.rawGet))
+	if d.Data != nil {
+		mux.HandleFunc("GET /api/v1/overview", s.auth(read, s.overview))
+		mux.HandleFunc("GET /api/v1/positions", s.auth(read, s.positions))
+		mux.HandleFunc("GET /api/v1/cash", s.auth(read, s.cash))
+		mux.HandleFunc("GET /api/v1/value-history", s.auth(read, s.valueHistory))
+		mux.HandleFunc("GET /api/v1/transactions", s.auth(read, s.transactions))
+		mux.HandleFunc("POST /login", s.login)
+		mux.HandleFunc("POST /logout", s.logout)
+	}
 	return s.observe(mux)
 }
 
@@ -247,6 +258,9 @@ func (s *server) metricsHandler() http.Handler {
 		if s.Metrics != nil {
 			// A database that is down must not take the process metrics
 			// with it: keep the last state and say so in the log.
+			if s.Data != nil {
+				s.Metrics.setData(r.Context(), s.Data)
+			}
 			if statuses, err := s.Engine.Statuses(r.Context()); err != nil {
 				logging.From(r.Context()).Warn("metrics: connection state not refreshed", "err", err)
 			} else {
@@ -328,7 +342,23 @@ func (s *server) statusPage(w http.ResponseWriter, r *http.Request) {
 	data := struct {
 		Rows         []pageRow
 		Version, Now string
+		// CanLogIn is set when there is money to show; Overview is it,
+		// for a browser that logged in.
+		CanLogIn, LoginFailed bool
+		Overview              *pageOverview
 	}{Version: s.Version, Now: now.Format(pageTime)}
+	if s.Data != nil {
+		data.CanLogIn = true
+		data.LoginFailed = r.URL.Query().Get("login") == "failed"
+		if s.loggedIn(r) {
+			overview, err := s.pageOverview(r.Context())
+			if err != nil {
+				logging.From(r.Context()).Error("status page: reading the overview failed", "err", err)
+				overview = &pageOverview{}
+			}
+			data.Overview = overview
+		}
+	}
 	for _, st := range statuses {
 		v := describe(st)
 		row := pageRow{Name: st.Name, Broker: st.KindName, State: v.State, Tone: v.Tone, Detail: v.Detail,
@@ -371,8 +401,9 @@ func (s *server) statusPage(w http.ResponseWriter, r *http.Request) {
 		data.Rows = append(data.Rows, row)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
 	if err := statusTemplate.Execute(w, data); err != nil {
 		logging.From(r.Context()).Error("status page: rendering failed", "err", err)
 	}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"strconv"
 	"time"
 
@@ -17,26 +18,29 @@ import (
 // Label values are connection names, kinds, classes and the like only:
 // never account ids, symbols or raw request paths.
 type Metrics struct {
-	buildInfo      *prometheus.GaugeVec
-	configured     *prometheus.GaugeVec
-	lastSuccess    *prometheus.GaugeVec
-	lastRun        *prometheus.GaugeVec
-	lastRunOK      *prometheus.GaugeVec
-	failing        *prometheus.GaugeVec
-	consecutive    *prometheus.GaugeVec
-	running        *prometheus.GaugeVec
-	rawDocuments   *prometheus.GaugeVec
-	rawBytes       *prometheus.GaugeVec
-	keyExpiry      *prometheus.GaugeVec
-	runsTotal      *prometheus.CounterVec
-	syncDuration   *prometheus.HistogramVec
-	rawNewTotal    *prometheus.CounterVec
-	brokerRequests *prometheus.CounterVec
-	brokerDuration *prometheus.HistogramVec
-	brokerRetries  *prometheus.CounterVec
-	schedulerTick  prometheus.Gauge
-	httpRequests   *prometheus.CounterVec
-	stateGauges    []*prometheus.GaugeVec
+	normaliseErrors *prometheus.GaugeVec
+	unknownRows     *prometheus.GaugeVec
+	reconciliation  *prometheus.GaugeVec
+	buildInfo       *prometheus.GaugeVec
+	configured      *prometheus.GaugeVec
+	lastSuccess     *prometheus.GaugeVec
+	lastRun         *prometheus.GaugeVec
+	lastRunOK       *prometheus.GaugeVec
+	failing         *prometheus.GaugeVec
+	consecutive     *prometheus.GaugeVec
+	running         *prometheus.GaugeVec
+	rawDocuments    *prometheus.GaugeVec
+	rawBytes        *prometheus.GaugeVec
+	keyExpiry       *prometheus.GaugeVec
+	runsTotal       *prometheus.CounterVec
+	syncDuration    *prometheus.HistogramVec
+	rawNewTotal     *prometheus.CounterVec
+	brokerRequests  *prometheus.CounterVec
+	brokerDuration  *prometheus.HistogramVec
+	brokerRetries   *prometheus.CounterVec
+	schedulerTick   prometheus.Gauge
+	httpRequests    *prometheus.CounterVec
+	stateGauges     []*prometheus.GaugeVec
 }
 
 // NewMetrics creates the metrics and registers them.
@@ -76,6 +80,10 @@ func NewMetrics(reg prometheus.Registerer, version string) *Metrics {
 		}),
 		httpRequests: counter("http_requests_total", "Requests to stonksnitch's own HTTP server, by route pattern.", "route", "status"),
 	}
+	m.normaliseErrors = gauge("normalise_errors", "Stored broker answers that could not be turned into records.", "connection")
+	m.unknownRows = gauge("unknown_rows", "Rows kept as OTHER because their type is not known.", "connection")
+	m.reconciliation = gauge("reconciliation_difference_ratio", "What was read (positions plus cash) minus the broker's own account total, as a fraction of that total.", "connection", "account")
+	reg.MustRegister(m.normaliseErrors, m.unknownRows, m.reconciliation)
 	m.stateGauges = []*prometheus.GaugeVec{m.configured, m.lastSuccess, m.lastRun, m.lastRunOK, m.failing,
 		m.consecutive, m.running, m.rawDocuments, m.rawBytes, m.keyExpiry}
 	reg.MustRegister(m.buildInfo, m.runsTotal, m.syncDuration, m.rawNewTotal, m.brokerRequests,
@@ -149,6 +157,30 @@ func (m *Metrics) setState(statuses []engine.Status, rawBytes map[string]int64) 
 		}
 		if st.KeyExpiresOn != nil {
 			m.keyExpiry.WithLabelValues(name).Set(float64(st.KeyExpiresOn.Unix()))
+		}
+	}
+}
+
+// setData refreshes the gauges about the normalised data. No amount of
+// money is ever exported: the reconciliation is a ratio.
+func (m *Metrics) setData(ctx context.Context, data Data) {
+	if stats, err := data.NormaliseStats(ctx); err == nil {
+		m.normaliseErrors.Reset()
+		m.unknownRows.Reset()
+		for conn, st := range stats {
+			m.normaliseErrors.WithLabelValues(conn).Set(float64(st.Errors))
+			m.unknownRows.WithLabelValues(conn).Set(float64(st.Unknown))
+		}
+	}
+	if rows, err := data.Overview(ctx, nil); err == nil {
+		m.reconciliation.Reset()
+		for _, r := range rows {
+			if r.DifferenceRatio == nil {
+				continue
+			}
+			if ratio, err := strconv.ParseFloat(*r.DifferenceRatio, 64); err == nil {
+				m.reconciliation.WithLabelValues(r.Connection, r.Account).Set(ratio)
+			}
 		}
 	}
 }

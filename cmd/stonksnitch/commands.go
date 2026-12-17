@@ -15,7 +15,9 @@ import (
 
 	"github.com/johnbuluba/stonksnitch/internal/config"
 	"github.com/johnbuluba/stonksnitch/internal/engine"
+	"github.com/johnbuluba/stonksnitch/internal/fx"
 	"github.com/johnbuluba/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/normalise"
 	"github.com/johnbuluba/stonksnitch/internal/server"
 	"github.com/johnbuluba/stonksnitch/internal/source"
 	_ "github.com/johnbuluba/stonksnitch/internal/source/etoro"
@@ -26,7 +28,72 @@ import (
 
 // addCommands registers the commands that need more than the configuration.
 func addCommands(root *cobra.Command, a *app) {
-	root.AddCommand(migrateCmd(a), serveCmd(a), syncCmd(a))
+	root.AddCommand(migrateCmd(a), serveCmd(a), syncCmd(a), normaliseCmd(a))
+}
+
+// derive brings the normalised data up to date: exchange rates first, then
+// every stored answer not yet read. Failures are logged, not fatal: the
+// raw answers are safe and the next call tries again.
+func (a *app) derive(ctx context.Context, runner *normalise.Runner, rates *fx.Updater) {
+	if rates != nil {
+		if _, err := rates.Update(ctx); err != nil && ctx.Err() == nil {
+			a.log.Warn("exchange rates not updated; euro values use the rates already stored", "err", err)
+		}
+	}
+	if _, err := runner.Run(ctx); err != nil && ctx.Err() == nil {
+		a.log.Error("normalising failed", "err", err)
+	}
+}
+
+// deriving builds what derive needs.
+func (a *app) deriving(st *store.Store) (*normalise.Runner, *fx.Updater) {
+	kinds := make(map[string]string, len(a.cfg.Connections))
+	for _, c := range a.cfg.Connections {
+		kinds[c.Name] = c.Kind
+	}
+	rates, err := fx.New(st, fx.DefaultBase, a.log)
+	if err != nil {
+		a.log.Error("exchange rates disabled", "err", err)
+		rates = nil
+	}
+	return normalise.New(st, kinds, a.log), rates
+}
+
+func normaliseCmd(a *app) *cobra.Command {
+	var rebuild bool
+	cmd := &cobra.Command{
+		Use:   "normalise",
+		Short: "Turn stored broker answers into positions, cash, totals and transactions",
+		RunE: func(*cobra.Command, []string) error {
+			ctx, cancel := a.signalContext()
+			defer cancel()
+			st, _, err := a.engine(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = st.Close() }()
+			runner, rates := a.deriving(st)
+			if rebuild {
+				if rates != nil {
+					if _, err := rates.Update(ctx); err != nil {
+						a.log.Warn("exchange rates not updated", "err", err)
+					}
+				}
+				res, err := runner.Rebuild(ctx)
+				if err != nil {
+					return err
+				}
+				if res.Failed > 0 {
+					return fmt.Errorf("%d of %d stored answers could not be read; details are in the log above", res.Failed, res.Documents)
+				}
+				return nil
+			}
+			a.derive(ctx, runner, rates)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&rebuild, "rebuild", false, "empty the derived data and read every stored answer again")
+	return cmd
 }
 
 // engine opens the store and builds the sync engine on it.
@@ -67,7 +134,31 @@ func serveCmd(a *app) *cobra.Command {
 			reg := prometheus.NewRegistry()
 			reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 			metrics := server.NewMetrics(reg, version)
-			eng.SetHooks(metrics.Hooks())
+			runner, rates := a.deriving(st)
+			hooks := metrics.Hooks()
+			count := hooks.RunFinished
+			// A sync is followed by reading what it stored; this runs in
+			// the sync's own goroutine, so shutdown waits for it too.
+			hooks.RunFinished = func(conn, kind string, ok bool, class string, d time.Duration, docsNew int) {
+				count(conn, kind, ok, class, d, docsNew)
+				a.derive(ctx, runner, rates)
+			}
+			eng.SetHooks(hooks)
+			go func() {
+				// What an earlier version stored, and a daily look for
+				// new exchange rates.
+				a.derive(ctx, runner, rates)
+				ticker := time.NewTicker(6 * time.Hour)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						a.derive(ctx, runner, rates)
+					}
+				}
+			}()
 			source.SetObserver(metrics)
 			if a.cfg.API.ReadToken == "" && a.cfg.API.AdminToken == "" {
 				a.log.Warn("no API token is configured: the API refuses every request until one is set",
@@ -77,7 +168,7 @@ func serveCmd(a *app) *cobra.Command {
 			srv := &http.Server{
 				Addr: a.cfg.Listen,
 				Handler: server.New(server.Deps{
-					Engine: eng, Raw: st, ReadToken: a.cfg.API.ReadToken, AdminToken: a.cfg.API.AdminToken,
+					Engine: eng, Raw: st, Data: st, ReadToken: a.cfg.API.ReadToken, AdminToken: a.cfg.API.AdminToken,
 					Version: version, Registry: reg, Metrics: metrics, Log: a.log, Background: ctx,
 				}),
 				ReadHeaderTimeout: 10 * time.Second,
@@ -147,6 +238,8 @@ func syncCmd(a *app) *cobra.Command {
 					}
 				}
 			}
+			runner, rates := a.deriving(st)
+			a.derive(ctx, runner, rates)
 			if failed > 0 {
 				return fmt.Errorf("%d of %d connections failed; details are in the log above", failed, len(names))
 			}

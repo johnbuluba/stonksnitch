@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -80,7 +82,43 @@ func (f *fakeRaw) RawBytes(_ context.Context, connection string) (int64, error) 
 	return n, nil
 }
 
+type fakeData struct {
+	overview []store.OverviewRow
+	stats    map[string]store.NormaliseStat
+	filter   store.TransactionFilter
+	from, to time.Time
+}
+
+func sp(s string) *string { return &s }
+
+func (d *fakeData) Overview(context.Context, *time.Time) ([]store.OverviewRow, error) {
+	return d.overview, nil
+}
+func (d *fakeData) Positions(context.Context, *time.Time) ([]store.PositionRow, error) {
+	return []store.PositionRow{
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Symbol: "ACME, Inc", Name: `He said "hi"`, AssetClass: "STOCK", Side: "long", Leverage: 1,
+			Quantity: "2.5", Price: "44.2", Currency: "USD", Equity: "110.5", Exposure: "110.5", Cost: sp("100"), EquityEUR: sp("100.45"), ExposureEUR: sp("100.45")},
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Symbol: "COIN", AssetClass: "CRYPTO", Side: "long", Leverage: 1,
+			Quantity: "1", Price: "5", Currency: "XYZ", Equity: "5", Exposure: "5"},
+	}, nil
+}
+func (d *fakeData) Cash(context.Context, *time.Time) ([]store.CashRow, error) {
+	return []store.CashRow{}, nil
+}
+func (d *fakeData) ValueHistory(_ context.Context, from, to time.Time) ([]store.ValueRow, error) {
+	d.from, d.to = from, to
+	return []store.ValueRow{}, nil
+}
+func (d *fakeData) Transactions(_ context.Context, f store.TransactionFilter) ([]store.TransactionRow, error) {
+	d.filter = f
+	return []store.TransactionRow{{Time: "2026-12-18T15:00:00Z", Connection: "ibkr", ExternalID: "1", Type: "BUY", Copied: true}}, nil
+}
+func (d *fakeData) NormaliseStats(context.Context) (map[string]store.NormaliseStat, error) {
+	return d.stats, nil
+}
+
 type fixture struct {
+	data    *fakeData
 	eng     *fakeEngine
 	raw     *fakeRaw
 	metrics *Metrics
@@ -104,8 +142,9 @@ func newFixture(t *testing.T, read, admin string, statuses ...engine.Status) *fi
 	reg := prometheus.NewRegistry()
 	f.metrics = NewMetrics(reg, "test")
 	logger := slog.New(slog.NewTextHandler(f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	f.data = &fakeData{}
 	f.handler = New(Deps{
-		Engine: f.eng, Raw: f.raw, ReadToken: read, AdminToken: admin, Version: "test",
+		Engine: f.eng, Raw: f.raw, Data: f.data, ReadToken: read, AdminToken: admin, Version: "test",
 		Registry: reg, Metrics: f.metrics, Log: logger,
 		Background: logging.Into(context.Background(), logger),
 		Now:        func() time.Time { return f.now },
@@ -604,5 +643,174 @@ func TestBearerPrefixIsRequired(t *testing.T) {
 	f.handler.ServeHTTP(rec, req)
 	if rec.Code != 401 {
 		t.Errorf("token without the Bearer prefix: %d", rec.Code)
+	}
+}
+
+func TestMoneyEndpointsNeedAToken(t *testing.T) {
+	f := newFixture(t, readToken, adminToken)
+	for _, path := range []string{"/api/v1/overview", "/api/v1/positions", "/api/v1/cash", "/api/v1/value-history", "/api/v1/transactions"} {
+		if rec := f.do("GET", path, ""); rec.Code != 401 {
+			t.Errorf("%s without a token: %d", path, rec.Code)
+		}
+		if rec := f.do("GET", path, readToken); rec.Code != 200 {
+			t.Errorf("%s with the read token: %d", path, rec.Code)
+		}
+		if rec := f.do("GET", path+"?format=xml", readToken); rec.Code != 400 {
+			t.Errorf("%s with an unknown format: %d", path, rec.Code)
+		}
+	}
+	if rec := f.do("GET", "/api/v1/positions?date=yesterday", readToken); rec.Code != 400 {
+		t.Errorf("bad date: %d", rec.Code)
+	}
+}
+
+func TestCSVSaysWhatTheJSONSays(t *testing.T) {
+	f := newFixture(t, readToken, adminToken)
+	var rows []map[string]any
+	if err := json.Unmarshal(f.do("GET", "/api/v1/positions", readToken).Body.Bytes(), &rows); err != nil || len(rows) != 2 {
+		t.Fatalf("json: %v", err)
+	}
+	rec := f.do("GET", "/api/v1/positions?format=csv", readToken)
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
+		t.Errorf("content type %q", ct)
+	}
+	records, err := csv.NewReader(rec.Body).ReadAll()
+	if err != nil || len(records) != 3 {
+		t.Fatalf("csv: %d records, %v", len(records), err)
+	}
+	header := records[0]
+	if header[0] != "connection" || header[1] != "account" || header[2] != "as_of" || len(header) != len(rows[0]) {
+		t.Errorf("header %v", header)
+	}
+	for i, record := range records[1:] {
+		for j, name := range header {
+			want := ""
+			switch v := rows[i][name].(type) {
+			case string:
+				want = v
+			case float64:
+				want = strconv.FormatFloat(v, 'f', -1, 64)
+			}
+			if record[j] != want {
+				t.Errorf("row %d column %s: csv %q, json %q", i, name, record[j], want)
+			}
+		}
+	}
+	// A value with a comma and quotes survives; a missing euro value is an empty cell, not 0.
+	if records[1][3] != "ACME, Inc" || records[1][5] != `He said "hi"` || records[2][len(header)-1] != "" || records[2][len(header)-2] != "" {
+		t.Errorf("records %v", records[1:])
+	}
+	again := f.do("GET", "/api/v1/positions?format=csv", readToken).Body.String()
+	if again != f.do("GET", "/api/v1/positions?format=csv", readToken).Body.String() {
+		t.Error("csv output is not stable")
+	}
+	if tx := f.do("GET", "/api/v1/transactions?format=csv", readToken).Body.String(); !strings.Contains(tx, ",true\n") {
+		t.Errorf("booleans in csv: %q", tx)
+	}
+}
+
+func TestQueryParametersReachTheData(t *testing.T) {
+	f := newFixture(t, readToken, adminToken)
+	f.do("GET", "/api/v1/transactions?connection=ibkr&from=2026-12-01&to=2026-12-10&limit=5", readToken)
+	if f.data.filter.Connection != "ibkr" || f.data.filter.Limit != 5 || f.data.filter.From.Format(time.DateOnly) != "2026-12-01" ||
+		f.data.filter.To.Format(time.DateOnly) != "2026-12-11" {
+		t.Errorf("filter %+v", f.data.filter)
+	}
+	f.do("GET", "/api/v1/value-history", readToken)
+	if f.data.to.Format(time.DateOnly) != "2026-12-17" || f.data.from.Format(time.DateOnly) != "2025-12-17" {
+		t.Errorf("default range %s – %s", f.data.from.Format(time.DateOnly), f.data.to.Format(time.DateOnly))
+	}
+}
+
+func overviewRows() []store.OverviewRow {
+	return []store.OverviewRow{
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Positions: 557, PositionsEUR: "15610.20", CashEUR: "740.13", TotalEUR: "16350.33",
+			BrokerTotalEUR: sp("16351.15"), DifferenceRatio: sp("-0.000050")},
+		{Connection: "freedom24", Account: "freedom24", Day: "2026-12-17", Positions: 7, PositionsEUR: "1100.00", CashEUR: "300.67", TotalEUR: "1400.67", Unpriced: 1},
+		{Connection: "ibkr", Account: "U0000000", Day: "2026-12-16", Positions: 2, PositionsEUR: "131.73", CashEUR: "16.79", TotalEUR: "148.52",
+			BrokerTotalEUR: sp("140.00"), DifferenceRatio: sp("0.060857")},
+	}
+}
+
+func TestPageShowsMoneyOnlyAfterLogin(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
+	f.data.overview = overviewRows()
+	body := f.do("GET", "/", "").Body.String()
+	for _, amount := range []string{"16,350.33", "17,899.52", "1,400.67"} {
+		if strings.Contains(body, amount) {
+			t.Errorf("the page shows %s without a login", amount)
+		}
+	}
+	if !strings.Contains(body, `action="/login"`) {
+		t.Error("no login form")
+	}
+
+	login := func(token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/login", strings.NewReader("token="+token))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := login("wrong"); rec.Code != 303 || len(rec.Result().Cookies()) != 0 || !strings.Contains(rec.Header().Get("Location"), "login=failed") {
+		t.Errorf("wrong token: %d %v", rec.Code, rec.Header())
+	}
+	rec := login(readToken)
+	cookies := rec.Result().Cookies()
+	if rec.Code != 303 || len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+		t.Fatalf("login: %d %+v", rec.Code, cookies)
+	}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(cookies[0])
+	page := httptest.NewRecorder()
+	f.handler.ServeHTTP(page, req)
+	body = page.Body.String()
+	// 16350.33 + 1400.67 + 148.52
+	for _, want := range []string{"16,350.33", "1,400.67", "17,899.52", "-0.01 %", "6.09 %", "1 holdings are in a currency", `action="/logout"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("logged-in page lacks %q", want)
+		}
+	}
+	if page.Header().Get("Cache-Control") != "no-store" {
+		t.Error("the page may be cached")
+	}
+	bad := httptest.NewRequest("GET", "/", nil)
+	bad.AddCookie(&http.Cookie{Name: sessionCookie, Value: "forged"})
+	forged := httptest.NewRecorder()
+	f.handler.ServeHTTP(forged, bad)
+	if strings.Contains(forged.Body.String(), "16,350.33") {
+		t.Error("a forged cookie shows the money")
+	}
+}
+
+func TestDataMetricsCarryNoMoney(t *testing.T) {
+	f := newFixture(t, readToken, adminToken)
+	f.data.overview = overviewRows()
+	f.data.stats = map[string]store.NormaliseStat{"etoro": {Errors: 2, Unknown: 3}}
+	body := metricsBody(f)
+	for _, want := range []string{
+		`stonksnitch_normalise_errors{connection="etoro"} 2`,
+		`stonksnitch_unknown_rows{connection="etoro"} 3`,
+		`stonksnitch_reconciliation_difference_ratio{account="U0000000",connection="ibkr"} 0.060857`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
+	for _, amount := range []string{"16350", "1400.67", "148.52"} {
+		if strings.Contains(body, amount) {
+			t.Errorf("an amount (%s) is in the metrics", amount)
+		}
+	}
+	if strings.Contains(body, `reconciliation_difference_ratio{account="freedom24"`) {
+		t.Error("a ratio for an account without a broker total")
+	}
+}
+
+func TestMoney(t *testing.T) {
+	for in, want := range map[string]string{"17545.51": "17,545.51", "999.00": "999.00", "1000": "1,000", "-1234567.8": "-1,234,567.8", "0.00": "0.00"} {
+		if got := money(in); got != want {
+			t.Errorf("money(%s) = %s, want %s", in, got, want)
+		}
 	}
 }
