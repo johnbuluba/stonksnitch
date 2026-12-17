@@ -4,10 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Started by release.yml for the release pull request: a pull request opened
-  # with the workflow token does not trigger this workflow by itself, and the
-  # branch rule on main requires the go and chart checks.
-  workflow_dispatch:
 
 permissions:
   contents: read
