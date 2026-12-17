@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/johnbuluba/stonksnitch/compare/v0.5.0...v0.6.0) (2026-12-17)
+
+
+### Features
+
+* movers, how each holding moved over a day, a week or a month ([7a3490c](https://github.com/johnbuluba/stonksnitch/commit/7a3490c53532420463767cb1c38be06defd598e0))
+
 ## [0.5.0](https://github.com/johnbuluba/stonksnitch/compare/v0.4.1...v0.5.0) (2026-12-17)
 
 
