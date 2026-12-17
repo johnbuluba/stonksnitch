@@ -231,7 +231,8 @@ func (c *Config) resolveSecrets(environ map[string]string) {
 		conn.Secrets = make(map[string]string, len(conn.SecretEnv))
 		for _, name := range sortedKeys(conn.SecretEnv) {
 			variable := conn.SecretEnv[name]
-			value := environ[variable]
+			// Pasted keys often end in a newline.
+			value := strings.TrimSpace(environ[variable])
 			switch {
 			case value == "":
 				conn.setProblem(fmt.Sprintf("secret %s: environment variable %s is not set", name, variable))
@@ -324,10 +325,13 @@ func (c *Config) SecretValues() []string {
 	}
 	add(c.API.ReadToken)
 	add(c.API.AdminToken)
-	if u, err := url.Parse(c.Database.URL); err == nil && u.User != nil {
-		if pw, ok := u.User.Password(); ok {
-			add(pw)
+	if u, err := url.Parse(c.Database.URL); err == nil {
+		if u.User != nil {
+			if pw, ok := u.User.Password(); ok {
+				add(pw)
+			}
 		}
+		add(u.Query().Get("password"))
 	}
 	return out
 }
@@ -341,10 +345,16 @@ func (c *Config) Redacted() Config {
 	if out.API.AdminToken != "" {
 		out.API.AdminToken = masked
 	}
-	if u, err := url.Parse(out.Database.URL); err == nil && u.User != nil {
-		u.User = url.User(u.User.Username())
+	if u, err := url.Parse(out.Database.URL); err == nil {
+		if u.User != nil {
+			u.User = url.User(u.User.Username())
+		}
+		if q := u.Query(); q.Has("password") {
+			q.Del("password")
+			u.RawQuery = q.Encode()
+		}
 		out.Database.URL = u.String()
-	} else if err != nil {
+	} else {
 		out.Database.URL = masked
 	}
 	out.Connections = make([]Connection, len(c.Connections))

@@ -63,9 +63,6 @@ func (s *Store) withMigrator(ctx context.Context, fn func(*migrate.Migrator) (*m
 	if err != nil {
 		return nil, err
 	}
-	if err := m.Init(ctx); err != nil {
-		return nil, fmt.Errorf("store: init migrations: %w", err)
-	}
 	// One migration at a time, by a session advisory lock on a connection
 	// of its own: the database drops it with the connection, so a process
 	// killed mid-run cannot leave it behind (Bun's own lock is a table row
@@ -82,6 +79,10 @@ func (s *Store) withMigrator(ctx context.Context, fn func(*migrate.Migrator) (*m
 		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(?)`, int64(migrateLockKey))
 	}()
 
+	// Inside the lock: two first starts must not both create the tables.
+	if err := m.Init(ctx); err != nil {
+		return nil, fmt.Errorf("store: init migrations: %w", err)
+	}
 	group, err := fn(m)
 	if err != nil {
 		return nil, fmt.Errorf("store: migrate: %w", err)

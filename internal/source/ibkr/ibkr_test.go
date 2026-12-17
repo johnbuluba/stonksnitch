@@ -207,8 +207,8 @@ func TestGetStatementPollsOn1019(t *testing.T) {
 	if err := e.collect(day(2026, 12, 10)); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.sleeps.Count(5 * time.Second); got != 2 || len(e.sleeps.D) != 2 {
-		t.Errorf("sleeps %v, want two of 5s", e.sleeps.D)
+	if got := e.sleeps.Count(10 * time.Second); got != 2 || len(e.sleeps.D) != 2 {
+		t.Errorf("sleeps %v, want two of 10s", e.sleeps.D)
 	}
 	if len(e.store.Docs) != 1 {
 		t.Errorf("%d documents", len(e.store.Docs))
@@ -244,6 +244,10 @@ func TestErrorClasses(t *testing.T) {
 		{"endless 1019", nil, func(int) string { return failBody("1019", "wait") }, source.ClassUnavailable},
 		{"endless 1018", func(int) string { return failBody("1018", "slow down") }, nil, source.ClassRateLimited},
 		{"unknown code", func(int) string { return failBody("1999", "new") }, nil, source.ClassBadResponse},
+		{"try again later", func(int) string {
+			return failBody("1004", "Statement is incomplete at this time. Please try again shortly.")
+		}, nil, source.ClassUnavailable},
+		{"server busy", func(int) string { return failBody("1009", "The server is under heavy load.") }, nil, source.ClassUnavailable},
 		{"html", nil, func(int) string { return "<html>maintenance</html>" }, source.ClassBadResponse},
 		{"not xml", func(int) string { return "Service Unavailable" }, nil, source.ClassBadResponse},
 	}
@@ -258,8 +262,8 @@ func TestErrorClasses(t *testing.T) {
 			if len(e.store.Docs) != 0 {
 				t.Errorf("%d documents stored", len(e.store.Docs))
 			}
-			if tc.name == "endless 1019" && e.sleeps.Count(5*time.Second) != 24 {
-				t.Errorf("1019 waited %d times, want 24", e.sleeps.Count(5*time.Second))
+			if tc.name == "endless 1019" && e.sleeps.Count(10*time.Second) != 12 {
+				t.Errorf("1019 waited %d times, want 12", e.sleeps.Count(10*time.Second))
 			}
 			if tc.name == "endless 1018" && e.sleeps.Count(10*time.Second) != 6 {
 				t.Errorf("1018 waited %d times, want 6", e.sleeps.Count(10*time.Second))

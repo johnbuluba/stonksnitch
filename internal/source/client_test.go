@@ -379,3 +379,14 @@ func TestDoCapsRetryAfter(t *testing.T) {
 		t.Errorf("sleeps %v, want [5m0s]", *sleeps)
 	}
 }
+
+// Keys must not travel in clear text; plain http is for tests on this machine.
+func TestPlainHTTPOnlyOnLoopback(t *testing.T) {
+	for base, ok := range map[string]bool{"http://127.0.0.1:1/x": true, "http://localhost:1": true, "http://[::1]:1": true,
+		"https://api.example.com": true, "http://api.example.com": false, "http://192.168.1.5:8080": false} {
+		_, err := NewClient("k", base, nil, nil, nil)
+		if ok != (err == nil) {
+			t.Errorf("%s: err = %v", base, err)
+		}
+	}
+}

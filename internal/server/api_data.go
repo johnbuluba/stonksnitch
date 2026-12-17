@@ -3,11 +3,15 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -88,7 +92,7 @@ func (s *server) writeRows(w http.ResponseWriter, r *http.Request, rows any) {
 			switch v := row[name].(type) {
 			case nil:
 			case string:
-				record[i] = v
+				record[i] = csvCell(v)
 			case json.Number:
 				record[i] = v.String()
 			case bool:
@@ -221,19 +225,49 @@ func (s *server) loggedIn(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	return matches(c.Value, s.ReadToken) || matches(c.Value, s.AdminToken)
+	// The cookie holds a value derived from the read token, never the
+	// token: a cookie that leaks gives no access to the API.
+	return s.ReadToken != "" && matches(c.Value, sessionValue(s.ReadToken))
+}
+
+// sessionValue is what the page's cookie holds for a token.
+func sessionValue(token string) string {
+	mac := hmac.New(sha256.New, []byte(token))
+	mac.Write([]byte("stonksnitch page session v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// loginFailDelay slows down guessing; tests set it to zero.
+var loginFailDelay = time.Second
+
+var plainNumber = regexp.MustCompile(`^[+-]?[0-9]+(\.[0-9]+)?$`)
+
+// csvCell keeps a spreadsheet from reading broker-supplied text as a
+// formula: text that starts like one gets a leading apostrophe. Numbers,
+// negative ones included, are left as they are.
+func csvCell(text string) string {
+	if text == "" || !strings.ContainsRune("=+-@", rune(text[0])) || plainNumber.MatchString(text) {
+		return text
+	}
+	return "'" + text
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	token := strings.TrimSpace(r.PostFormValue("token"))
-	if !matches(token, s.ReadToken) && !matches(token, s.AdminToken) {
+	// The read token only: the admin token has no business sitting in a
+	// browser for weeks.
+	if !matches(token, s.ReadToken) {
 		logging.From(r.Context()).Warn("page login refused")
+		select {
+		case <-time.After(loginFailDelay):
+		case <-r.Context().Done():
+		}
 		http.Redirect(w, r, "/?login=failed", http.StatusSeeOther)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Name: sessionCookie, Value: sessionValue(token), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", MaxAge: 30 * 24 * 3600,
 	})
 	http.Redirect(w, r, "/", http.StatusSeeOther)

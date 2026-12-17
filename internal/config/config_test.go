@@ -197,3 +197,20 @@ func TestIgnoredEnvWithNestingIsWarned(t *testing.T) {
 		t.Errorf("warnings %v", cfg.Warnings)
 	}
 }
+
+func TestSecretsAreTrimmedAndURLPasswordsMasked(t *testing.T) {
+	cfg := mustLoad(t, oneConn, "STONKSNITCH_DATABASE__URL=postgres://u@h/db?password=querypw99&sslmode=disable", "IBKR_FLEX_TOKEN= abc123\n")
+	if got := cfg.Connections[0].Secrets["token"]; got != "abc123" {
+		t.Errorf("token %q: a pasted newline must not become part of the key", got)
+	}
+	found := false
+	for _, v := range cfg.SecretValues() {
+		found = found || v == "querypw99"
+	}
+	if !found {
+		t.Error("a password in the URL's query is not treated as a secret")
+	}
+	if out := fmt.Sprintf("%+v", cfg.Redacted()); strings.Contains(out, "querypw99") {
+		t.Errorf("redacted config shows the password: %s", out)
+	}
+}

@@ -41,6 +41,12 @@ Euro values use the European Central Bank's daily reference rate of the
 day, or the latest earlier one up to ten days back. A holding in a currency the ECB does not
 publish has no euro value and is counted as "unpriced", never as zero.
 
+Transactions keep each broker's own notion of an amount, so do not add them
+up across brokers yet: for IBKR and Freedom24 the amount of a trade is the
+price paid or received without the commission (which is in `fee`); for
+eToro the amount of a closing trade is what came back, the result included.
+A fee is always a positive cost.
+
 Two kinds of Freedom24 cash rows are left out on purpose: the commission of
 a trade (it is already that trade's fee) and holds with their releases (no
 money moves). A row whose type is not known is kept as `OTHER` with the
@@ -224,7 +230,9 @@ curl -H "Authorization: Bearer $READ_TOKEN" "http://localhost:8080/api/v1/positi
 ```
 
 The status page shows sync state to anyone who can reach it. Account values
-appear after logging in on the page with the read token. Keep the service
+appear after logging in on the page with the read token, and so does the
+text of a broker's error message (it can name the account). The browser
+keeps a value derived from the token, not the token. Keep the service
 behind your VPN or an authenticating proxy anyway.
 
 ## Monitoring

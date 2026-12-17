@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -95,6 +96,11 @@ func NewClient(kind, baseURL string, allow []Rule, redact *logging.Redactor, hc 
 	if base.Scheme != "https" && base.Scheme != "http" {
 		return nil, Errorf(ClassConfig, "base URL scheme %q is not http or https", base.Scheme)
 	}
+	// Keys travel in headers and query strings: plain http is accepted for
+	// this machine only (tests, a local proxy).
+	if base.Scheme == "http" && !loopback(base.Hostname()) {
+		return nil, Errorf(ClassConfig, "base URL %s must use https", base.Host)
+	}
 	if hc == nil {
 		hc = &http.Client{Timeout: defaultHTTPLimit}
 	} else {
@@ -111,6 +117,14 @@ func (c *Client) SetSleep(fn func(context.Context, time.Duration) error) { c.sle
 
 // Sleep waits for d or until ctx ends.
 func Sleep(ctx context.Context, d time.Duration) error { return sleepContext(ctx, d) }
+
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
 
 func sleepContext(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)

@@ -363,6 +363,15 @@ func (s *server) statusPage(w http.ResponseWriter, r *http.Request) {
 		v := describe(st)
 		row := pageRow{Name: st.Name, Broker: st.KindName, State: v.State, Tone: v.Tone, Detail: v.Detail,
 			Documents: st.RawCount, LastOK: "never", NextDue: "—"}
+		// What a broker wrote in an error may name the account or its
+		// owner: it is shown to a logged-in browser only. Our own texts
+		// (not configured, did not finish) are shown to everyone.
+		if st.Problem == "" && st.ErrorClass != "" && st.LastRun != nil && st.LastRun.OK != nil && data.Overview == nil {
+			row.Detail = ""
+			if data.CanLogIn {
+				row.Detail = "log in to see the broker's message"
+			}
+		}
 		if row.Broker == "" {
 			row.Broker = st.Kind
 		}

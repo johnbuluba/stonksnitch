@@ -12,6 +12,7 @@ import (
 
 	"github.com/johnbuluba/stonksnitch/internal/config"
 	"github.com/johnbuluba/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/source"
 )
 
 // version is set at build time with -ldflags "-X main.version=…".
@@ -133,8 +134,15 @@ func connectionLines(c *config.Config) []string {
 	lines := make([]string, 0, len(c.Connections))
 	for _, conn := range c.Connections {
 		state := "ok"
-		if conn.Problem != "" {
+		switch src, known := source.Get(conn.Kind); {
+		case conn.Problem != "":
 			state = "not configured: " + conn.Problem
+		case !known:
+			state = "cannot be used: unknown kind " + conn.Kind
+		default:
+			if err := source.Validate(src, source.Connection{Name: conn.Name, Kind: conn.Kind, Settings: conn.Settings, Secrets: conn.Secrets}); err != nil {
+				state = "cannot be used: " + err.Error()
+			}
 		}
 		lines = append(lines, fmt.Sprintf("%s (%s): %s", conn.Name, conn.Kind, state))
 	}

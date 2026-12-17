@@ -355,7 +355,7 @@ func TestRawGetReturnsBytes(t *testing.T) {
 
 func TestStatusPageEscapes(t *testing.T) {
 	f := newFixture(t, readToken, adminToken, failedStatus("x", "internal", "<script>alert(1)</script>"))
-	rec := f.do("GET", "/", "")
+	rec := getWithCookie(f, "/", cookieFor(readToken))
 	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("%d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
@@ -816,6 +816,76 @@ func TestMoney(t *testing.T) {
 	for in, want := range map[string]string{"17545.51": "17,545.51", "999.00": "999.00", "1000": "1,000", "-1234567.8": "-1,234,567.8", "0.00": "0.00"} {
 		if got := money(in); got != want {
 			t.Errorf("money(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// cookieFor returns the session cookie a browser gets after logging in.
+func cookieFor(token string) *http.Cookie {
+	return &http.Cookie{Name: sessionCookie, Value: sessionValue(token)}
+}
+
+func getWithCookie(f *fixture, target string, c *http.Cookie) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", target, nil)
+	if c != nil {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// The cookie must not be the token: whoever reads the cookie jar must not
+// get API access with it.
+func TestSessionCookieIsNotTheToken(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
+	f.data.overview = overviewRows()
+	req := httptest.NewRequest("POST", "/login", strings.NewReader("token="+readToken))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	c := rec.Result().Cookies()[0]
+	if c.Value == readToken || strings.Contains(c.Value, readToken) || len(c.Value) < 32 {
+		t.Errorf("cookie value %q", c.Value)
+	}
+	if rec := f.do("GET", "/api/v1/overview", c.Value); rec.Code != 401 {
+		t.Errorf("the cookie value works as an API token: %d", rec.Code)
+	}
+	if !strings.Contains(getWithCookie(f, "/", c).Body.String(), "16,350.33") {
+		t.Error("the session does not show the overview")
+	}
+	// The raw token as a cookie is not a session, and the admin token
+	// does not log in to the page: it would sit in a browser for weeks.
+	if strings.Contains(getWithCookie(f, "/", &http.Cookie{Name: sessionCookie, Value: readToken}).Body.String(), "16,350.33") {
+		t.Error("the raw token works as a session cookie")
+	}
+	admin := httptest.NewRequest("POST", "/login", strings.NewReader("token="+adminToken))
+	admin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	arec := httptest.NewRecorder()
+	f.handler.ServeHTTP(arec, admin)
+	if len(arec.Result().Cookies()) != 0 {
+		t.Error("the admin token opened a page session")
+	}
+}
+
+// What a broker wrote in an error is for the owner, not for whoever can
+// reach the page.
+func TestBrokerErrorTextNeedsALogin(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, failedStatus("x", "bad_response", "eToro said: account 12345 of Some Person"))
+	out := f.do("GET", "/", "").Body.String()
+	if strings.Contains(out, "Some Person") || !strings.Contains(out, "unexpected answer") {
+		t.Errorf("logged-out page: has the broker text or lacks the class")
+	}
+	if in := getWithCookie(f, "/", cookieFor(readToken)).Body.String(); !strings.Contains(in, "Some Person") {
+		t.Error("logged-in page lacks the broker text")
+	}
+}
+
+func TestCSVCellsCannotBecomeFormulas(t *testing.T) {
+	for in, want := range map[string]string{"=SUM(A1)": "'=SUM(A1)", "+1+1": "'+1+1", "@cmd": "'@cmd", "-oops": "'-oops",
+		"-110.5": "-110.5", "+5": "+5", "ACME": "ACME", "": "", "-": "'-"} {
+		if got := csvCell(in); got != want {
+			t.Errorf("csvCell(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

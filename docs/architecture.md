@@ -1,0 +1,54 @@
+# How stonksnitch is put together
+
+```
+ brokers (sources)        stonksnitch (one service)            consumers
+ ┌────────────┐  raw   ┌────────────────────────────┐   ┌────────────────────┐
+ │ ibkr       │───────▶│ engine: scheduler, syncs   │   │ status page        │
+ │ etoro      │        │   raw_documents (as sent)  │◀──│ read API (JSON/CSV)│
+ │ freedom24  │        │ normalise: mappings        │   │ SQL, Prometheus    │
+ └────────────┘        │   positions, cash, totals, │   └────────────────────┘
+        ECB rates ────▶│   transactions, fx_rates   │
+                       └────────────────────────────┘
+```
+
+## The path of an answer
+
+1. **Sync** (`internal/engine`). Each connection is synced on its interval.
+   Its source (`internal/source/<broker>`) asks the broker through
+   `source.Client`, which refuses anything outside a hard-coded list of
+   reading endpoints. Every answer is stored unchanged in `raw_documents`
+   (`internal/store`); an answer identical to a stored one is not stored
+   again, only noted as seen.
+2. **Normalise** (`internal/normalise`). After each sync the answers not yet
+   read go through the source's `Normalise`, a pure function from one stored
+   answer to records (`internal/model`): positions, cash, totals,
+   transactions, instruments. The records of one answer are written in one
+   transaction; a day's snapshot of an account is replaced whole.
+3. **Read** (`internal/store/queries.go`, `internal/server`). Queries add
+   euro values from the ECB rates (`internal/fx`) at read time.
+
+## Rules the code keeps
+
+- **Raw answers are the truth.** Everything else can be thrown away and
+  made again: `stonksnitch normalise --rebuild`, or automatically when
+  `normalise.Version` is raised. A corrected mapping therefore reaches old
+  data by raising the version.
+- **Values are the broker's.** No price feed. `equity` is what a position
+  adds to the account, `exposure` its size in the market; totals add equity.
+- **Nothing is guessed to be zero.** A value a total depends on must be in
+  the answer, or that answer is recorded as unreadable. A holding without an
+  exchange rate has no euro value.
+- **Failures have a class** (`source.Class`): auth, config, unavailable,
+  rate_limited, bad_response, internal. It decides the retry pace and what
+  the page, the API and the metrics say.
+- **Secrets** come from the environment and are removed from logs by the
+  log handler itself.
+
+## Adding a broker
+
+One package under `internal/source/` that registers itself in `init()` and
+implements `source.Source` (`Collect`: fetch and store answers) and
+`source.Normaliser` (`Normalise`: answers to records), with tests against
+invented answers in the broker's real shape; plus a blank import in
+`cmd/stonksnitch/commands.go` and a README section on getting a read-only
+key. The engine, storage, API and page need no change.

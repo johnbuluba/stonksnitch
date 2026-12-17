@@ -30,8 +30,9 @@ const (
 	// overlapDays are re-read on every sync: IBKR books corrections late.
 	overlapDays = 7
 
-	generatingWait  = 5 * time.Second
-	generatingTries = 24
+	// IBKR allows about ten requests a minute per token.
+	generatingWait  = 10 * time.Second
+	generatingTries = 12
 	throttledWait   = 10 * time.Second
 	throttledTries  = 6
 )
@@ -277,6 +278,8 @@ func explain(code string) (source.Class, string) {
 		return source.ClassConfig, "unknown query id: check it under Performance & Reports → Flex Queries"
 	case "1010":
 		return source.ClassConfig, "this is a legacy Flex Query: create an Activity Flex Query"
+	case "1001", "1004", "1005", "1006", "1007", "1008", "1009", "1021":
+		return source.ClassUnavailable, "IBKR cannot produce the statement right now; the next sync tries again"
 	}
 	return source.ClassBadResponse, ""
 }
