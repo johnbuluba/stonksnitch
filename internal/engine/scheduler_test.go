@@ -111,3 +111,31 @@ func TestSchedulerRunsDueConnectionsAndTicks(t *testing.T) {
 		t.Error("Tick hook not called")
 	}
 }
+
+// Two scheduler passes in quick succession start one sync, not two.
+func TestBackgroundSyncIsClaimedAtOnce(t *testing.T) {
+	h := newHarness(t, conn("a"))
+	release := make(chan struct{})
+	var mu sync.Mutex
+	started := 0
+	onCollect(t, "a", func(context.Context, source.Connection, time.Time, source.RawStore) error {
+		mu.Lock()
+		started++
+		mu.Unlock()
+		<-release
+		return nil
+	})
+	h.eng.SyncInBackground(bg, "a")
+	h.eng.SyncInBackground(bg, "a")
+	sts, _ := h.eng.Statuses(bg)
+	if !sts[0].Running {
+		t.Error("not marked running as soon as it was asked for")
+	}
+	close(release)
+	if !h.eng.Wait(5 * time.Second) {
+		t.Fatal("sync did not end")
+	}
+	if started != 1 {
+		t.Errorf("%d syncs started, want 1", started)
+	}
+}

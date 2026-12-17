@@ -186,30 +186,55 @@ func (e *Engine) Usable() []string {
 	return names
 }
 
+// claim marks a connection as syncing in this process; it reports false
+// when it already is.
+func (c *connection) claim() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.running {
+		return false
+	}
+	c.running = true
+	return true
+}
+
+func (c *connection) release() {
+	c.mu.Lock()
+	c.running = false
+	c.mu.Unlock()
+}
+
+// usable returns a connection that can be synced.
+func (e *Engine) usable(name string) (*connection, error) {
+	c, ok := e.byName[name]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownConnection, name)
+	}
+	if c.problem != "" {
+		return nil, source.Errorf(source.ClassConfig, "connection %s cannot be used: %s", name, c.problem)
+	}
+	return c, nil
+}
+
 // Sync runs one sync of one connection and returns when it is done. The
 // error it returns is already recorded and redacted.
 func (e *Engine) Sync(ctx context.Context, name string) error {
-	c, ok := e.byName[name]
-	if !ok {
-		return fmt.Errorf("%w: %s", ErrUnknownConnection, name)
+	c, err := e.usable(name)
+	if err != nil {
+		return err
 	}
-	if c.problem != "" {
-		return source.Errorf(source.ClassConfig, "connection %s cannot be used: %s", name, c.problem)
-	}
-	c.mu.Lock()
-	if c.running {
-		c.mu.Unlock()
+	if !c.claim() {
 		return fmt.Errorf("%w: %s", ErrAlreadyRunning, name)
 	}
-	c.running = true
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		c.running = false
-		c.mu.Unlock()
-	}()
-	// The flag above covers this process; the lock covers another one,
-	// such as `stonksnitch sync` run by hand beside the service.
+	defer c.release()
+	return e.syncClaimed(ctx, c)
+}
+
+// syncClaimed syncs a connection this process has claimed. The claim covers
+// this process; the database lock covers another one, such as
+// `stonksnitch sync` run by hand beside the service.
+func (e *Engine) syncClaimed(ctx context.Context, c *connection) error {
+	name := c.cfg.Name
 	unlock, ok, err := e.db.LockConnection(ctx, name)
 	if err != nil {
 		e.log.Error("sync could not start", "connection", name, "err", e.redact.Error(err))
@@ -222,14 +247,25 @@ func (e *Engine) Sync(ctx context.Context, name string) error {
 	return e.run(ctx, c)
 }
 
-// SyncInBackground starts a sync and returns at once. The sync logs and
-// records its own outcome; Wait waits for it.
+// SyncInBackground starts a sync and returns at once. The connection is
+// claimed before it returns, so asking twice in a row starts one sync. The
+// sync logs and records its own outcome; Wait waits for it.
 func (e *Engine) SyncInBackground(ctx context.Context, name string) {
+	c, err := e.usable(name)
+	if err != nil {
+		e.log.Warn("sync not started", "connection", name, "err", err)
+		return
+	}
+	if !c.claim() {
+		e.log.Info("sync skipped: one is already running", "connection", name)
+		return
+	}
 	e.background.Add(1)
 	go func() {
 		defer e.background.Done()
-		if err := e.Sync(ctx, name); errors.Is(err, ErrAlreadyRunning) {
-			e.log.Info("sync skipped: one is already running", "connection", name)
+		defer c.release()
+		if err := e.syncClaimed(ctx, c); errors.Is(err, ErrAlreadyRunning) {
+			e.log.Info("sync skipped: one is already running in another process", "connection", name)
 		}
 	}()
 }
