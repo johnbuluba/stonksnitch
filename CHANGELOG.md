@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/johnbuluba/stonksnitch/compare/v0.13.0...v0.14.0) (2026-12-17)
+
+
+### Features
+
+* Trading 212 as a broker ([8c3ab88](https://github.com/johnbuluba/stonksnitch/commit/8c3ab88d3e2a77255525426866936995c7bbb7dd))
+
 ## [0.13.0](https://github.com/johnbuluba/stonksnitch/compare/v0.12.0...v0.13.0) (2026-12-17)
 
 
