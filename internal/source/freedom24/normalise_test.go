@@ -24,7 +24,7 @@ func TestNormalisePositions(t *testing.T) {
 	recs := norm(t, "positions", `{"result":{"ps":{"key":"u","acc":[{"curr":"EUR","s":0.78,"currval":89.8},{"curr":"USD","s":"4.81"},{"curr":"HKD","s":0}],
 		"pos":[{"i":"ACME.US","t":1,"k":1,"q":8,"mkt_price":20.91,"market_value":166.4,"curr":"USD","issue_nb":"US0000000001","name":"Acme","open_bal":182.17,"currval":83.7},
 		       {"i":"WRLD.EU","t":"1","k":"7","q":"8.0","mkt_price":"25.285","market_value":"192","curr":"EUR","issue_nb":"IE0000000002","name":"World"}]}}}`, nil)
-	if len(recs.Snapshots) != 1 || recs.Snapshots[0].Account != "f24" || recs.Snapshots[0].Date.Format(time.DateOnly) != "2026-12-17" || recs.EmptySnapshot {
+	if len(recs.Snapshots) != 1 || recs.Snapshots[0].Account != "f24" || recs.Snapshots[0].Date.Format(time.DateOnly) != "2026-12-17" || len(recs.Empty) != 0 {
 		t.Fatalf("snapshot %+v", recs)
 	}
 	p := recs.Positions[0]
@@ -44,7 +44,7 @@ func TestNormalisePositions(t *testing.T) {
 }
 
 func TestNormaliseEmptyPortfolioIsFlagged(t *testing.T) {
-	if recs := norm(t, "positions", `{"result":{"ps":{"acc":[],"pos":[]}}}`, nil); !recs.EmptySnapshot || len(recs.Snapshots) != 1 {
+	if recs := norm(t, "positions", `{"result":{"ps":{"acc":[],"pos":[]}}}`, nil); len(recs.Empty) != 1 || len(recs.Snapshots) != 1 {
 		t.Errorf("%+v", recs)
 	}
 	if _, err := (freedom24{}).Normalise(source.Stored{Endpoint: "positions", Content: []byte(`{"result":{}}`)}, source.Env{}); err == nil {
@@ -138,5 +138,24 @@ func TestNormaliseBadNumberNamesTheRow(t *testing.T) {
 		Content: []byte(`{"result":{"ps":{"acc":[],"pos":[{"i":"ACME.US","q":"many","mkt_price":1,"market_value":1,"curr":"USD"}]}}}`)}, source.Env{})
 	if err == nil || !strings.Contains(err.Error(), "ACME.US") || !strings.Contains(err.Error(), "q=") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestNormaliseMissingValueFailsTheDocument(t *testing.T) {
+	for _, body := range []string{
+		`{"result":{"ps":{"acc":[],"pos":[{"i":"ACME.US","q":8,"mkt_price":20.91,"market_value":null,"curr":"USD"}]}}}`,
+		`{"result":{"ps":{"acc":[],"pos":[{"i":"ACME.US","q":8,"mkt_price":20.91,"curr":"USD"}]}}}`,
+		`{"result":{"ps":{"acc":[{"curr":"EUR"}],"pos":[]}}}`,
+	} {
+		if _, err := (freedom24{}).Normalise(source.Stored{Endpoint: "positions", FetchedAt: fetched, Content: []byte(body)}, source.Env{}); err == nil {
+			t.Errorf("no error for %s", body)
+		}
+	}
+}
+
+func TestRevertedHoldsAreSkippedToo(t *testing.T) {
+	recs := norm(t, "cashflows", `{"cashflow":[{"id":1,"type_code":"block_reverted","datetime":"2026-12-10 12:00:00","currency":"USD","sum":"5"}]}`, nil)
+	if len(recs.Transactions) != 0 || recs.Skipped["block_reverted"] != 1 {
+		t.Errorf("%+v", recs)
 	}
 }

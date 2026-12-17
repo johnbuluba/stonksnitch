@@ -84,13 +84,13 @@ func TestOverviewSumsEquityNotExposure(t *testing.T) {
 	}
 	main, odd := rows[0], rows[1]
 	// (110 + 1120) / 1.10 = 1118.18; cash 200 + 50 = 250.
-	if main.PositionsEUR != "1118.18" || main.CashEUR != "250.00" || main.TotalEUR != "1368.18" || main.Positions != 2 || main.Unpriced != 0 {
+	if str(main.PositionsEUR) != "1118.18" || str(main.CashEUR) != "250.00" || str(main.TotalEUR) != "1368.18" || main.Positions != 2 || main.Unpriced != 0 {
 		t.Errorf("main %+v", main)
 	}
 	if str(main.BrokerTotal) != "1500" || str(main.BrokerTotalEUR) != "1363.64" || str(main.Difference) != "5" || str(main.DifferenceRatio) != "0.003333" || str(main.Currency) != "USD" {
 		t.Errorf("reconciliation: broker %s (%s EUR) diff %s ratio %s", str(main.BrokerTotal), str(main.BrokerTotalEUR), str(main.Difference), str(main.DifferenceRatio))
 	}
-	if odd.TotalEUR != "0.00" || odd.Unpriced != 1 || odd.BrokerTotal != nil || odd.Difference != nil {
+	if odd.TotalEUR != nil || odd.Unpriced != 1 || odd.BrokerTotal != nil || odd.Difference != nil {
 		t.Errorf("account without rates or broker total: %+v", odd)
 	}
 }
@@ -146,5 +146,64 @@ func TestTransactionsNewestFirstWithFilters(t *testing.T) {
 	}
 	if none, _ := s.Transactions(ctx, TransactionFilter{Connection: "other"}); len(none) != 0 {
 		t.Errorf("connection filter: %d", len(none))
+	}
+}
+
+// An account that was emptied must show as empty, not as it last was.
+func TestEmptiedAccountShowsAsEmpty(t *testing.T) {
+	s := testStore(t)
+	monday, tuesday := date(2026, 12, 14), date(2026, 12, 15)
+	full := model.Records{Snapshots: []model.AccountDate{{Account: "cash", Date: monday}},
+		Cash: []model.Cash{{Account: "cash", Date: monday, Currency: "EUR", Bucket: model.BucketAvailable, Amount: dec("500")}}}
+	empty := model.Records{Snapshots: []model.AccountDate{{Account: "cash", Date: tuesday}}}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "1"), 1, full); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "2"), 1, empty); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.Overview(ctx, nil)
+	if err != nil || len(rows) != 1 || rows[0].Day != "2026-12-15" || str(rows[0].TotalEUR) != "0.00" {
+		t.Fatalf("overview %+v (total %s), %v", rows, str(rows[0].TotalEUR), err)
+	}
+	if cash, _ := s.Cash(ctx, nil); len(cash) != 0 {
+		t.Errorf("cash rows of the old day are shown: %+v", cash)
+	}
+	hist, _ := s.ValueHistory(ctx, monday, tuesday)
+	if len(hist) != 2 || str(hist[0].TotalEUR) != "500.00" || str(hist[1].TotalEUR) != "0.00" {
+		t.Errorf("history %+v", hist)
+	}
+}
+
+// A total that cannot be known is empty, never 0.
+func TestUnpricedAccountHasNoEuroTotal(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 17)
+	odd := pos("odd", day, "COIN", "5")
+	odd.Currency = "XYZ"
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "1"), 1, model.Records{
+		Snapshots: []model.AccountDate{{Account: "odd", Date: day}}, Positions: []model.Position{odd}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := s.Overview(ctx, nil)
+	if len(rows) != 1 || rows[0].TotalEUR != nil || rows[0].PositionsEUR != nil || str(rows[0].CashEUR) != "0.00" || rows[0].Unpriced != 1 {
+		t.Errorf("row %+v: total %s positions %s cash %s", rows[0], str(rows[0].TotalEUR), str(rows[0].PositionsEUR), str(rows[0].CashEUR))
+	}
+}
+
+// A rate the ECB stopped publishing long ago is not a rate.
+func TestStaleRateIsNotUsed(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 17)
+	_ = s.UpsertRates(ctx, []Rate{{Day: date(2022, 3, 1), Currency: "RUB", Rate: dec("117")}, {Day: date(2026, 12, 11), Currency: "USD", Rate: dec("1.1")}})
+	rub, usd := pos("a", day, "RUBY", "117"), pos("a", day, "ACME", "110")
+	rub.Currency = "RUB"
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "1"), 1, model.Records{
+		Snapshots: []model.AccountDate{{Account: "a", Date: day}}, Positions: []model.Position{rub, usd}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := s.Positions(ctx, nil)
+	if str(rows[0].EquityEUR) != "100.00" || rows[1].EquityEUR != nil {
+		t.Errorf("ACME %s (a six-day-old rate is fine), RUBY %s (a rate from 2022 is not)", str(rows[0].EquityEUR), str(rows[1].EquityEUR))
 	}
 }

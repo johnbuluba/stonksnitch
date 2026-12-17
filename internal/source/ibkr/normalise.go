@@ -42,7 +42,7 @@ func (e element) section(name string) ([]element, bool) {
 
 // num parses an attribute as an amount, naming the row in the error.
 func num(e element, name string) (decimal.Decimal, error) {
-	d, err := source.Dec(e.attr(name))
+	d, err := source.Need(e.attr(name))
 	if err != nil {
 		return d, fmt.Errorf("%s %s: %s=%q is not a number", e.XMLName.Local, e.attr("symbol"), name, e.attr(name))
 	}
@@ -213,7 +213,7 @@ func statement(st element, recs *model.Records) error {
 	if hasPositions || hasCash {
 		recs.Snapshots = append(recs.Snapshots, model.AccountDate{Account: account, Date: day})
 		if holdings == 0 {
-			recs.EmptySnapshot = true
+			recs.Empty = append(recs.Empty, model.AccountDate{Account: account, Date: day})
 		}
 	}
 
@@ -247,16 +247,22 @@ func statement(st element, recs *model.Records) error {
 			return err
 		}
 	}
+	// A row that cannot be dated is kept on the statement's last day as
+	// OTHER: one odd row must not cost the day's positions and totals.
+	fallback, _ := flexDay(st.attr("toDate"))
 	cash, _ := st.section("CashTransactions")
 	for _, c := range cash {
-		if err := cashTransaction(account, c, recs); err != nil {
+		if lod := c.attr("levelOfDetail"); lod != "" && lod != "DETAIL" {
+			continue // summary rows repeat the detail rows
+		}
+		if err := cashTransaction(account, c, fallback, recs); err != nil {
 			return err
 		}
 	}
 	for name, kind := range map[string]string{"CorporateActions": model.CorpAction, "Transfers": model.Transfer} {
 		rows, _ := st.section(name)
 		for _, r := range rows {
-			if err := otherMovement(account, kind, r, recs); err != nil {
+			if err := otherMovement(account, kind, r, fallback, recs); err != nil {
 				return err
 			}
 		}
@@ -308,16 +314,16 @@ func trade(account string, tr element, recs *model.Records) error {
 	return nil
 }
 
-func cashTransaction(account string, c element, recs *model.Records) error {
-	when, err := flexTime(c.attr("dateTime"))
-	if err != nil {
-		return fmt.Errorf("cash transaction %s has a bad dateTime %q", c.attr("transactionID"), c.attr("dateTime"))
-	}
+func cashTransaction(account string, c element, fallback time.Time, recs *model.Records) error {
 	amount, err := num(c, "amount")
 	if err != nil {
 		return err
 	}
 	kind, known := cashType(c.attr("type"), amount)
+	when, err := flexTime(c.attr("dateTime"))
+	if err != nil {
+		when, kind, known = fallback, model.Other, false
+	}
 	if !known {
 		recs.Unknown++
 	}
@@ -334,7 +340,7 @@ func cashTransaction(account string, c element, recs *model.Records) error {
 }
 
 // otherMovement records a corporate action or a transfer.
-func otherMovement(account, kind string, r element, recs *model.Records) error {
+func otherMovement(account, kind string, r element, fallback time.Time, recs *model.Records) error {
 	stamp := r.attr("dateTime")
 	if stamp == "" {
 		stamp = r.attr("date")
@@ -344,7 +350,8 @@ func otherMovement(account, kind string, r element, recs *model.Records) error {
 	}
 	when, err := flexTime(stamp)
 	if err != nil {
-		return fmt.Errorf("%s %s has a bad date %q", r.XMLName.Local, r.attr("transactionID"), stamp)
+		when, kind = fallback, model.Other
+		recs.Unknown++
 	}
 	quantity, err := nullNum(r, "quantity")
 	if err != nil {

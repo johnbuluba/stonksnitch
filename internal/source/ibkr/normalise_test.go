@@ -120,14 +120,14 @@ func TestNormaliseTransactions(t *testing.T) {
 
 func TestNormaliseStatementWithoutPositionSections(t *testing.T) {
 	recs := normaliseText(t, `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U0000000" fromDate="20261201" toDate="20261216"><Trades/></FlexStatement></FlexStatements></FlexQueryResponse>`)
-	if len(recs.Snapshots) != 0 || recs.EmptySnapshot {
+	if len(recs.Snapshots) != 0 || len(recs.Empty) != 0 {
 		t.Errorf("a statement without position or cash sections made a snapshot: %+v", recs)
 	}
 }
 
 func TestNormaliseEmptyAccount(t *testing.T) {
 	recs := normaliseText(t, `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U0000000" fromDate="20261201" toDate="20261216"><OpenPositions/><CashReport><CashReportCurrency currency="BASE_SUMMARY" endingCash="0"/></CashReport></FlexStatement></FlexStatements></FlexQueryResponse>`)
-	if len(recs.Snapshots) != 1 || !recs.EmptySnapshot {
+	if len(recs.Snapshots) != 1 || len(recs.Empty) != 1 {
 		t.Errorf("empty account: %+v", recs)
 	}
 }
@@ -137,5 +137,37 @@ func TestNormaliseBadNumber(t *testing.T) {
 	_, err := ibkr{}.Normalise(source.Stored{Content: []byte(bad)}, source.Env{})
 	if err == nil || !strings.Contains(err.Error(), "positionValue") || !strings.Contains(err.Error(), "ACME") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// A value the total depends on must be there: read as zero it would make
+// the total silently wrong.
+func TestNormaliseMissingValueFailsTheDocument(t *testing.T) {
+	for _, attr := range []string{` positionValue="1000"`, ` fxRateToBase="0.9"`, ` endingCash="30"`} {
+		broken := strings.Replace(fullStatement, attr, "", 1)
+		if _, err := (ibkr{}).Normalise(source.Stored{Content: []byte(broken)}, source.Env{}); err == nil {
+			t.Errorf("no error without%s", attr)
+		}
+	}
+}
+
+// One odd row must not cost the day's positions.
+func TestNormaliseUndatableRowIsKeptAsOther(t *testing.T) {
+	odd := strings.Replace(fullStatement, `<CorporateActions/>`,
+		`<CorporateActions><CorporateAction accountId="U0000000" symbol="ACME" description="SPLIT 2 FOR 1" type="FS" quantity="10" dateTime="some day" transactionID="7001"/></CorporateActions>`, 1)
+	odd = strings.Replace(odd, `dateTime="20261203" amount="-1"`, `dateTime="" amount="-1"`, 1)
+	recs := normaliseText(t, odd)
+	if len(recs.Positions) != 2 || len(recs.Transactions) != 8 {
+		t.Fatalf("%d positions, %d transactions", len(recs.Positions), len(recs.Transactions))
+	}
+	for _, x := range recs.Transactions {
+		if x.ExternalID == "7001" || x.ExternalID == "6005" {
+			if x.Type != model.Other || x.Time.Format(time.DateOnly) != "2026-12-16" {
+				t.Errorf("%s: type %s on %s", x.ExternalID, x.Type, x.Time.Format(time.DateOnly))
+			}
+		}
+	}
+	if recs.Unknown != 2 {
+		t.Errorf("unknown %d", recs.Unknown)
 	}
 }

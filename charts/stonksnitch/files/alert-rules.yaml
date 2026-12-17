@@ -58,7 +58,7 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: '{{ $value }} stored answers of {{ $labels.connection }} cannot be read'
-          description: 'The broker changed the shape of an answer, or the mapping has a fault. The answers are stored; the log names each one. After a fixed release they are read again automatically.'
+          description: 'The broker changed the shape of an answer, or the mapping has a fault. The answers are stored; the log names each one. They are read again when a release changes the mappings, when the same answer arrives again, or with `stonksnitch normalise --rebuild`.'
 
       - alert: StonksnitchReconciliation
         expr: abs(stonksnitch_reconciliation_difference_ratio) > 0.01

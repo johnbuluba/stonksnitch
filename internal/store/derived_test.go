@@ -193,15 +193,8 @@ func TestInstrumentsAndHadPositions(t *testing.T) {
 	if err != nil || ins["7"].Symbol != "AAA" || ins["7"].Name != "Triple A" {
 		t.Errorf("instruments %v, %v", ins, err)
 	}
-	for _, tc := range []struct {
-		account string
-		before  time.Time
-		want    bool
-	}{{"a", day.AddDate(0, 0, 1), true}, {"a", day, false}, {"b", day.AddDate(0, 0, 1), false}} {
-		got, err := s.HadPositions(ctx, "c", tc.account, tc.before)
-		if err != nil || got != tc.want {
-			t.Errorf("HadPositions(%s, %s) = %v, %v", tc.account, tc.before.Format(time.DateOnly), got, err)
-		}
+	if got, err := s.HadHoldings(ctx, "c", "b", day, 2); err != nil || got {
+		t.Errorf("another account: %v, %v", got, err)
 	}
 }
 
@@ -214,5 +207,72 @@ func TestMeta(t *testing.T) {
 	_ = s.SetMeta(ctx, "k", "2")
 	if v, _ := s.Meta(ctx, "k"); v != "2" {
 		t.Errorf("meta = %q", v)
+	}
+}
+
+// The same cash row applied twice must fail, never double.
+func TestCashIsNeverAddedTwice(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 17)
+	// Two copies of the same trader: their idle cash is one bucket, summed.
+	recs := model.Records{Snapshots: []model.AccountDate{{Account: "a", Date: day}}, Cash: []model.Cash{
+		{Account: "a", Date: day, Currency: "USD", Bucket: "copy:t", Amount: dec("300")},
+		{Account: "a", Date: day, Currency: "USD", Bucket: "copy:t", Amount: dec("50")}}}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "1"), 1, recs); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, "cash_snapshots", "amount = 350"); n != 1 {
+		t.Error("duplicate buckets of one document were not summed")
+	}
+	// Cash for an account-day the document does not declare as a snapshot
+	// would pile up on every replay: refused.
+	stray := model.Records{Cash: []model.Cash{{Account: "a", Date: day, Currency: "USD", Bucket: "copy:t", Amount: dec("1")}}}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "2"), 1, stray); err == nil {
+		t.Error("cash outside a declared snapshot was accepted")
+	}
+	if n := count(t, s, "cash_snapshots", "amount = 350"); n != 1 {
+		t.Error("the stored cash changed")
+	}
+}
+
+// A document seen again is due again, and carries the day it was last seen.
+func TestSeenAgainIsDueAgain(t *testing.T) {
+	s := testStore(t)
+	id := rawDoc(t, s, "c", "same")
+	if err := s.ApplyRecords(ctx, "c", id, 1, model.Records{}); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := s.UnnormalisedIDs(ctx, 1, 10); len(ids) != 0 {
+		t.Fatal("not marked as normalised")
+	}
+	first, _ := s.GetRaw(ctx, id)
+	time.Sleep(20 * time.Millisecond)
+	again := rawDoc(t, s, "c", "same")
+	if again != id {
+		t.Fatal("stored twice")
+	}
+	if ids, _ := s.UnnormalisedIDs(ctx, 1, 10); len(ids) != 1 {
+		t.Error("a document seen again is not due again")
+	}
+	second, _ := s.GetRaw(ctx, id)
+	if !second.LastSeenAt.After(first.LastSeenAt) || !second.FetchedAt.Equal(first.FetchedAt) {
+		t.Errorf("last seen %v -> %v, fetched %v -> %v", first.LastSeenAt, second.LastSeenAt, first.FetchedAt, second.FetchedAt)
+	}
+}
+
+func TestHadHoldingsLooksAtRecentDaysOnly(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 10)
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "1"), 1, model.Records{
+		Snapshots: []model.AccountDate{{Account: "a", Date: day}}, Positions: []model.Position{pos("a", day, "AAA", "1")}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		on   time.Time
+		want bool
+	}{{day, true}, {day.AddDate(0, 0, 2), true}, {day.AddDate(0, 0, 3), false}, {day.AddDate(0, 0, -1), false}} {
+		if got, err := s.HadHoldings(ctx, "c", "a", tc.on, 2); err != nil || got != tc.want {
+			t.Errorf("HadHoldings on %s = %v, %v; want %v", tc.on.Format(time.DateOnly), got, err, tc.want)
+		}
 	}
 }

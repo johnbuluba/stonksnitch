@@ -87,7 +87,7 @@ func instrumentClass(kind, sub string) string {
 
 func amount(obj map[string]any, name, what string) (decimal.Decimal, error) {
 	text := source.Text(obj[name])
-	d, err := source.Dec(text)
+	d, err := source.Need(text)
 	if err != nil {
 		return d, fmt.Errorf("%s: %s=%q is not a number", what, name, text)
 	}
@@ -188,7 +188,9 @@ func positions(account string, day time.Time, body map[string]any) (model.Record
 		}
 		recs.Cash = append(recs.Cash, model.Cash{Account: account, Date: day, Currency: currency, Bucket: model.BucketAvailable, Amount: cash})
 	}
-	recs.EmptySnapshot = len(recs.Positions) == 0 && len(recs.Cash) == 0
+	if len(recs.Positions) == 0 && len(recs.Cash) == 0 {
+		recs.Empty = append(recs.Empty, model.AccountDate{Account: account, Date: day})
+	}
 	return recs, nil
 }
 
@@ -245,7 +247,7 @@ func cashFlows(account string, body map[string]any) (model.Records, error) {
 	var recs model.Records
 	for _, c := range list(body["cashflow"]) {
 		id, code := source.Text(c["id"]), source.Text(c["type_code"])
-		if skippedCodes[code] {
+		if skippedCodes[strings.TrimSuffix(code, "_reverted")] {
 			recs.Skip(code)
 			continue
 		}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/johnbuluba/stonksnitch/internal/source"
@@ -78,6 +79,9 @@ func (u *Updater) Update(ctx context.Context) (int, error) {
 			fresh = append(fresh, r)
 		}
 	}
+	// Oldest first: if the import stops half-way, the latest stored day
+	// is the last one written and the next run continues from it.
+	sort.SliceStable(fresh, func(i, j int) bool { return fresh[i].Day.Before(fresh[j].Day) })
 	if err := u.db.UpsertRates(ctx, fresh); err != nil {
 		return 0, err
 	}

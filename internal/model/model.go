@@ -142,10 +142,10 @@ type Records struct {
 	Totals       []Total
 	Transactions []Transaction
 	Instruments  []Instrument
-	// EmptySnapshot is set when a snapshot holds no position and no cash
-	// at all, which is also what a broker answers when its backend is
-	// down. The caller decides whether to believe it.
-	EmptySnapshot bool
+	// Empty lists the snapshots that hold no position and no cash at all,
+	// which is also what a broker answers when its backend is down. The
+	// caller decides, account by account, whether to believe it.
+	Empty []AccountDate
 	// Skipped counts rows left out on purpose, by the broker's label.
 	Skipped map[string]int
 	// Unknown counts rows kept as OTHER because their type is not known.

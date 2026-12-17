@@ -25,6 +25,10 @@ type RawDocument struct {
 	Meta        map[string]string
 	SHA256      []byte    // set by AddRaw
 	FetchedAt   time.Time // first time seen
+	// LastSeenAt is the last time a sync received this exact content; set
+	// by GetRaw. An answer that does not change is stored once and seen
+	// many times.
+	LastSeenAt time.Time
 }
 
 // rawRow is the shape of a raw_documents row without its content.
@@ -39,6 +43,7 @@ type rawRow struct {
 	SHA256      []byte     `bun:"sha256"`
 	Meta        string     `bun:"meta"`
 	FetchedAt   time.Time  `bun:"fetched_at"`
+	LastSeenAt  *time.Time `bun:"last_seen_at"`
 	Content     []byte     `bun:"content"`
 }
 
@@ -49,6 +54,10 @@ func (r rawRow) document() (RawDocument, error) {
 		ID: r.ID, Connection: r.Connection, Endpoint: r.Endpoint, AccountID: r.AccountID,
 		ContentType: r.ContentType, PeriodStart: utcPtr(r.PeriodStart), PeriodEnd: utcPtr(r.PeriodEnd),
 		SHA256: r.SHA256, FetchedAt: r.FetchedAt.UTC(), Content: r.Content,
+	}
+	d.LastSeenAt = d.FetchedAt
+	if r.LastSeenAt != nil && r.LastSeenAt.After(d.FetchedAt) {
+		d.LastSeenAt = r.LastSeenAt.UTC()
 	}
 	if r.Meta != "" && r.Meta != "{}" {
 		if err := json.Unmarshal([]byte(r.Meta), &d.Meta); err != nil {
@@ -115,6 +124,11 @@ func (s *Store) AddRaw(ctx context.Context, runID int64, doc RawDocument) (id in
 			if err != nil {
 				return err
 			}
+			// The same answer on a later day is that day's answer too:
+			// make the document due for reading again.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM normalised_documents WHERE raw_id = ?`, id); err != nil {
+				return err
+			}
 		default:
 			return err
 		}
@@ -171,7 +185,9 @@ func (s *Store) ListRaw(ctx context.Context, connection, endpoint string, limit 
 // GetRaw returns one document with its content, or nil when there is none.
 func (s *Store) GetRaw(ctx context.Context, id int64) (*RawDocument, error) {
 	var row rawRow
-	err := s.db.NewRaw(`SELECT `+rawColumns+`, content FROM raw_documents WHERE id = ?`, id).Scan(ctx, &row)
+	err := s.db.NewRaw(`SELECT `+rawColumns+`, content,
+		(SELECT max(seen_at) FROM raw_sightings WHERE raw_id = raw_documents.id) AS last_seen_at
+		FROM raw_documents WHERE id = ?`, id).Scan(ctx, &row)
 	if noRows(err) {
 		return nil, nil
 	}

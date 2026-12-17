@@ -38,13 +38,17 @@ eToro (its API does not have them; a statement import is planned).
   dividends, withholding tax, fees.
 
 Euro values use the European Central Bank's daily reference rate of the
-day, or the latest earlier one. A holding in a currency the ECB does not
+day, or the latest earlier one up to ten days back. A holding in a currency the ECB does not
 publish has no euro value and is counted as "unpriced", never as zero.
 
 Two kinds of Freedom24 cash rows are left out on purpose: the commission of
 a trade (it is already that trade's fee) and holds with their releases (no
 money moves). A row whose type is not known is kept as `OTHER` with the
 broker's own label and counted in a metric.
+
+An account that suddenly reports nothing at all keeps its last snapshot for
+two days before the emptiness is believed: an empty answer is also what a
+broker sends when its systems are down.
 
 ## Safety model
 

@@ -27,8 +27,42 @@ func dayArg(t time.Time) string { return t.UTC().Format(time.DateOnly) }
 // as normalised, all or nothing. The snapshots the document describes
 // replace what was stored for those account-days.
 func (s *Store) ApplyRecords(ctx context.Context, connection string, rawID int64, version int, recs model.Records) error {
+	// Positions and cash may only be written for the account-days the
+	// document declares as snapshots: those are emptied first, so a replay
+	// replaces them. Anything else would pile up on every replay.
+	declared := map[string]bool{}
+	for _, snap := range recs.Snapshots {
+		declared[snap.Account+"|"+dayArg(snap.Date)] = true
+	}
+	for _, p := range recs.Positions {
+		if !declared[p.Account+"|"+dayArg(p.Date)] {
+			return fmt.Errorf("store: document %d has a position outside its snapshots (%s, %s)", rawID, p.Account, dayArg(p.Date))
+		}
+	}
+	// Balances that share a bucket (two copies of one trader) are one row.
+	type cashKey struct{ account, day, currency, bucket string }
+	cashSum := map[cashKey]model.Cash{}
+	var cashOrder []cashKey
+	for _, c := range recs.Cash {
+		if !declared[c.Account+"|"+dayArg(c.Date)] {
+			return fmt.Errorf("store: document %d has cash outside its snapshots (%s, %s)", rawID, c.Account, dayArg(c.Date))
+		}
+		k := cashKey{c.Account, dayArg(c.Date), c.Currency, c.Bucket}
+		if prev, seen := cashSum[k]; seen {
+			c.Amount = c.Amount.Add(prev.Amount)
+		} else {
+			cashOrder = append(cashOrder, k)
+		}
+		cashSum[k] = c
+	}
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		for _, snap := range recs.Snapshots {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO snapshot_days (connection, account_id, day, raw_id) VALUES (?, ?, ?::date, ?)
+				ON CONFLICT (connection, account_id, day) DO UPDATE SET raw_id = EXCLUDED.raw_id`,
+				connection, snap.Account, dayArg(snap.Date), rawID); err != nil {
+				return err
+			}
 			for _, table := range []string{"position_snapshots", "cash_snapshots"} {
 				if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE connection = ? AND account_id = ? AND day = ?::date`,
 					connection, snap.Account, dayArg(snap.Date)); err != nil {
@@ -47,12 +81,13 @@ func (s *Store) ApplyRecords(ctx context.Context, connection string, rawID int64
 				return fmt.Errorf("position %s: %w", p.Key, err)
 			}
 		}
-		for _, c := range recs.Cash {
+		for _, k := range cashOrder {
+			c := cashSum[k]
+			// A plain insert: a row that is already there is an error,
+			// never a doubled amount.
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO cash_snapshots (connection, account_id, day, currency, bucket, copied_from, amount, raw_id)
-				VALUES (?, ?, ?::date, ?, ?, ?, ?::numeric, ?)
-				ON CONFLICT (connection, account_id, day, currency, bucket) DO UPDATE
-				SET amount = cash_snapshots.amount + EXCLUDED.amount`,
+				VALUES (?, ?, ?::date, ?, ?, ?, ?::numeric, ?)`,
 				connection, c.Account, dayArg(c.Date), c.Currency, c.Bucket, c.CopiedFrom, num(c.Amount), rawID); err != nil {
 				return fmt.Errorf("cash %s %s: %w", c.Currency, c.Bucket, err)
 			}
@@ -196,7 +231,7 @@ func (s *Store) NormaliseStats(ctx context.Context) (map[string]NormaliseStat, e
 // ResetDerived empties everything that is made from raw documents, so that
 // it can be made again. Exchange rates stay: they come from elsewhere.
 func (s *Store) ResetDerived(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `TRUNCATE position_snapshots, cash_snapshots, account_totals, transactions, instruments, normalised_documents`)
+	_, err := s.db.ExecContext(ctx, `TRUNCATE snapshot_days, position_snapshots, cash_snapshots, account_totals, transactions, instruments, normalised_documents`)
 	if err != nil {
 		return fmt.Errorf("store: reset derived data: %w", err)
 	}
@@ -222,16 +257,17 @@ func (s *Store) Instruments(ctx context.Context, connection string) (map[string]
 	return out, nil
 }
 
-// HadPositions reports whether the account's latest snapshot before the
-// given day held any position or cash.
-func (s *Store) HadPositions(ctx context.Context, connection, account string, before time.Time) (bool, error) {
+// HadHoldings reports whether the account held any position or cash in a
+// snapshot of the given day or of the `days` days before it.
+func (s *Store) HadHoldings(ctx context.Context, connection, account string, on time.Time, days int) (bool, error) {
+	from := dayArg(on.AddDate(0, 0, -days))
 	var had bool
 	err := s.db.NewRaw(`
-		SELECT EXISTS (SELECT 1 FROM position_snapshots WHERE connection = ? AND account_id = ? AND day < ?::date)
-		    OR EXISTS (SELECT 1 FROM cash_snapshots WHERE connection = ? AND account_id = ? AND day < ?::date AND amount <> 0)`,
-		connection, account, dayArg(before), connection, account, dayArg(before)).Scan(ctx, &had)
+		SELECT EXISTS (SELECT 1 FROM position_snapshots WHERE connection = ? AND account_id = ? AND day BETWEEN ?::date AND ?::date)
+		    OR EXISTS (SELECT 1 FROM cash_snapshots WHERE connection = ? AND account_id = ? AND day BETWEEN ?::date AND ?::date AND amount <> 0)`,
+		connection, account, from, dayArg(on), connection, account, from, dayArg(on)).Scan(ctx, &had)
 	if err != nil {
-		return false, fmt.Errorf("store: had positions: %w", err)
+		return false, fmt.Errorf("store: had holdings: %w", err)
 	}
 	return had, nil
 }

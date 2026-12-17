@@ -48,7 +48,7 @@ func get(obj map[string]any, name string) string { return source.Text(source.Loo
 
 func amount(obj map[string]any, name, what string) (decimal.Decimal, error) {
 	text := get(obj, name)
-	d, err := source.Dec(text)
+	d, err := source.Need(text)
 	if err != nil {
 		return d, fmt.Errorf("%s: %s=%q is not a number", what, name, text)
 	}
@@ -66,9 +66,14 @@ func objects(v any) []map[string]any {
 	return out
 }
 
-func isTrue(obj map[string]any, name string) bool {
-	b, _ := source.Lookup(obj, name).(bool)
-	return b
+// flag reads a boolean that must be there: a missing isBuy read as false
+// would turn a long position into a short one.
+func flag(obj map[string]any, name, what string) (bool, error) {
+	b, ok := source.Lookup(obj, name).(bool)
+	if !ok {
+		return false, fmt.Errorf("%s: %s is missing", what, name)
+	}
+	return b, nil
 }
 
 // instrument describes an instrument id; an id the broker has not
@@ -160,8 +165,12 @@ func position(day time.Time, p map[string]any, copiedFrom string, env source.Env
 	if l, err := source.Dec(get(p, "leverage")); err == nil && l.IsPositive() {
 		leverage = int(l.IntPart())
 	}
+	long, err := flag(p, "isBuy", what)
+	if err != nil {
+		return decimal.Zero, err
+	}
 	side, opened := "long", model.Buy
-	if !isTrue(p, "isBuy") {
+	if !long {
 		side, opened = "short", model.Sell
 	}
 	recs.Positions = append(recs.Positions, model.Position{
@@ -224,7 +233,9 @@ func portfolio(day time.Time, body map[string]any, env source.Env) (model.Record
 		}
 		total = total.Add(idle)
 	}
-	recs.EmptySnapshot = len(recs.Positions) == 0 && len(recs.Cash) == 0
+	if len(recs.Positions) == 0 && len(recs.Cash) == 0 {
+		recs.Empty = append(recs.Empty, model.AccountDate{Account: accountTrading, Date: day})
+	}
 	recs.Totals = []model.Total{{Account: accountTrading, Date: day, Currency: accountCurrency, Computed: decimal.NewNullDecimal(total), Source: model.FromSnapshot}}
 	return recs, nil
 }
@@ -300,7 +311,10 @@ func tradeHistory(body any, env source.Env) (model.Records, error) {
 		}
 		ins := instrument(env, get(t, "instrumentId"))
 		class := typeClass(ins.Type)
-		long := isTrue(t, "isBuy")
+		long, err := flag(t, "isBuy", what)
+		if err != nil {
+			return recs, err
+		}
 		// The history does not say whether a position was a contract;
 		// leverage or a short can only have been one.
 		if lev, _ := source.Dec(get(t, "leverage")); lev.GreaterThan(decimal.NewFromInt(1)) || !long {

@@ -724,10 +724,10 @@ func TestQueryParametersReachTheData(t *testing.T) {
 
 func overviewRows() []store.OverviewRow {
 	return []store.OverviewRow{
-		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Positions: 557, PositionsEUR: "15610.20", CashEUR: "740.13", TotalEUR: "16350.33",
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Positions: 557, PositionsEUR: sp("15610.20"), CashEUR: sp("740.13"), TotalEUR: sp("16350.33"),
 			BrokerTotalEUR: sp("16351.15"), DifferenceRatio: sp("-0.000050")},
-		{Connection: "freedom24", Account: "freedom24", Day: "2026-12-17", Positions: 7, PositionsEUR: "1100.00", CashEUR: "300.67", TotalEUR: "1400.67", Unpriced: 1},
-		{Connection: "ibkr", Account: "U0000000", Day: "2026-12-16", Positions: 2, PositionsEUR: "131.73", CashEUR: "16.79", TotalEUR: "148.52",
+		{Connection: "freedom24", Account: "freedom24", Day: "2026-12-17", Positions: 7, PositionsEUR: sp("1100.00"), CashEUR: sp("300.67"), TotalEUR: sp("1400.67"), Unpriced: 1},
+		{Connection: "ibkr", Account: "U0000000", Day: "2026-12-16", Positions: 2, PositionsEUR: sp("131.73"), CashEUR: sp("16.79"), TotalEUR: sp("148.52"),
 			BrokerTotalEUR: sp("140.00"), DifferenceRatio: sp("0.060857")},
 	}
 }

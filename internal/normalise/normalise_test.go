@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/johnbuluba/stonksnitch/internal/model"
 	"github.com/johnbuluba/stonksnitch/internal/source"
 	"github.com/johnbuluba/stonksnitch/internal/store"
@@ -37,7 +39,11 @@ func (fakeSource) Normalise(doc source.Stored, env source.Env) (model.Records, e
 	case string(doc.Content) == "panic":
 		panic("boom")
 	case string(doc.Content) == "empty":
-		return model.Records{Snapshots: []model.AccountDate{{Account: "a", Date: day}}, EmptySnapshot: true}, nil
+		return model.Records{
+			Snapshots: []model.AccountDate{{Account: "a", Date: day}, {Account: "b", Date: day}},
+			Empty:     []model.AccountDate{{Account: "a", Date: day}},
+			Totals:    []model.Total{{Account: "a", Date: day, Currency: "USD", Computed: decimal.NewNullDecimal(decimal.Zero), Source: model.FromSnapshot}},
+		}, nil
 	}
 	ins, _ := env.Instrument("7")
 	return model.Records{Transactions: []model.Transaction{{Account: "a", ExternalID: string(doc.Content), Symbol: ins.Symbol}}}, nil
@@ -54,6 +60,10 @@ type fakeDB struct {
 	resets  int
 	had     bool
 	ins     map[string]model.Instrument
+	// applyErr fails ApplyRecords; down makes Ping fail too.
+	applyErr error
+	down     bool
+	locked   bool
 }
 
 func newDB(docs ...store.RawDocument) *fakeDB {
@@ -82,7 +92,22 @@ func (d *fakeDB) GetRaw(_ context.Context, id int64) (*store.RawDocument, error)
 	doc := d.docs[id-1]
 	return &doc, nil
 }
+func (d *fakeDB) LockConnection(context.Context, string) (func(), bool, error) {
+	if d.locked {
+		return nil, false, nil
+	}
+	return func() {}, true, nil
+}
+func (d *fakeDB) Ping(context.Context) error {
+	if d.down {
+		return errors.New("database is away")
+	}
+	return nil
+}
 func (d *fakeDB) ApplyRecords(_ context.Context, _ string, id int64, _ int, recs model.Records) error {
+	if d.applyErr != nil {
+		return d.applyErr
+	}
 	d.done[id], d.applied, d.order = "ok", append(d.applied, recs), append(d.order, id)
 	for _, i := range recs.Instruments {
 		d.ins[i.ExternalID] = i
@@ -100,7 +125,7 @@ func (d *fakeDB) Instruments(context.Context, string) (map[string]model.Instrume
 	}
 	return out, nil
 }
-func (d *fakeDB) HadPositions(context.Context, string, string, time.Time) (bool, error) {
+func (d *fakeDB) HadHoldings(context.Context, string, string, time.Time, int) (bool, error) {
 	return d.had, nil
 }
 func (d *fakeDB) Meta(_ context.Context, k string) (string, error) { return d.meta[k], nil }
@@ -150,30 +175,65 @@ func TestInstrumentsOfTheSameSyncAreReadFirst(t *testing.T) {
 	}
 }
 
-func TestEmptyPortfolioIsNotBelievedForAnAccountThatHeldSomething(t *testing.T) {
+func TestEmptyAccountKeepsItsLastSnapshotForAWhile(t *testing.T) {
 	db := newDB(raw("e", "empty"))
 	db.had = true
 	res, _ := runner(db).Run(ctx)
-	if res.Failed != 1 || len(db.applied) != 0 || !strings.Contains(db.done[1], "empty portfolio") {
-		t.Errorf("result %+v, done %v", res, db.done)
+	// The document is used; only the suspicious account is left as it was.
+	if res.Failed != 0 || len(db.applied) != 1 {
+		t.Fatalf("result %+v, applied %d", res, len(db.applied))
 	}
+	got := db.applied[0]
+	if len(got.Snapshots) != 1 || got.Snapshots[0].Account != "b" || len(got.Totals) != 0 {
+		t.Errorf("snapshots %+v totals %+v: account a must be left out, b kept", got.Snapshots, got.Totals)
+	}
+	// An account that held nothing lately is believed.
 	fresh := newDB(raw("e", "empty"))
-	if res, _ := runner(fresh).Run(ctx); res.Failed != 0 || len(fresh.applied) != 1 {
-		t.Errorf("a new, empty account was refused: %+v", res)
+	if _, err := runner(fresh).Run(ctx); err != nil || len(fresh.applied[0].Snapshots) != 2 {
+		t.Errorf("an empty account without recent holdings was not stored: %+v", fresh.applied)
+	}
+}
+
+// The database being away is not the document's fault.
+func TestDatabaseErrorDoesNotMarkTheDocument(t *testing.T) {
+	db := newDB(raw("e", "one"), raw("e", "two"))
+	db.applyErr, db.down = errors.New("connection refused"), true
+	res, err := runner(db).Run(ctx)
+	if err == nil || res.Failed != 0 || len(db.done) != 0 {
+		t.Errorf("result %+v, err %v, done %v", res, err, db.done)
+	}
+	// With the database back, both are read.
+	db.applyErr, db.down = nil, false
+	if res, err := runner(db).Run(ctx); err != nil || res.Documents != 2 || res.Failed != 0 {
+		t.Errorf("after recovery: %+v, %v", res, err)
+	}
+	// A failure that is the data's own (the database is fine) is recorded.
+	bad := newDB(raw("e", "one"))
+	bad.applyErr = errors.New("duplicate key")
+	if res, err := runner(bad).Run(ctx); err != nil || res.Failed != 1 || bad.done[1] != "duplicate key" {
+		t.Errorf("data fault: %+v, %v, %v", res, err, bad.done)
+	}
+}
+
+func TestOnlyOneProcessNormalises(t *testing.T) {
+	db := newDB(raw("e", "one"))
+	db.locked = true
+	if res, err := runner(db).Run(ctx); err != nil || res.Documents != 0 || len(db.done) != 0 {
+		t.Errorf("ran although another process holds the lock: %+v, %v", res, err)
 	}
 }
 
 func TestVersionChangeRebuilds(t *testing.T) {
 	db := newDB(raw("e", "one"))
-	db.meta[metaVersion] = "1"
+	db.meta[metaVersion] = "2"
 	db.done[1] = "ok"
 	res, err := runner(db).Run(ctx)
-	if err != nil || db.resets != 1 || res.Documents != 1 || db.meta[metaVersion] != "2" {
+	if err != nil || db.resets != 1 || res.Documents != 1 || db.meta[metaVersion] != "3" {
 		t.Errorf("resets %d, result %+v, meta %v, %v", db.resets, res, db.meta, err)
 	}
 	// A first start has nothing to throw away.
 	first := newDB(raw("e", "one"))
-	if _, err := runner(first).Run(ctx); err != nil || first.resets != 0 || first.meta[metaVersion] != "2" {
+	if _, err := runner(first).Run(ctx); err != nil || first.resets != 0 || first.meta[metaVersion] != "3" {
 		t.Errorf("first start: resets %d, meta %v", first.resets, first.meta)
 	}
 }

@@ -269,9 +269,11 @@ func (s *server) pageOverview(ctx context.Context) (*pageOverview, error) {
 	sum := decimal.Zero
 	for _, r := range rows {
 		a := pageAccount{Connection: r.Connection, Account: r.Account, AsOf: r.Day, Positions: r.Positions,
-			PositionsEUR: money(r.PositionsEUR), CashEUR: money(r.CashEUR), Total: money(r.TotalEUR), Broker: "—", Difference: "—"}
-		if total, err := decimal.NewFromString(r.TotalEUR); err == nil {
-			sum = sum.Add(total)
+			PositionsEUR: euro(r.PositionsEUR), CashEUR: euro(r.CashEUR), Total: euro(r.TotalEUR), Broker: "—", Difference: "—"}
+		if r.TotalEUR != nil {
+			if total, err := decimal.NewFromString(*r.TotalEUR); err == nil {
+				sum = sum.Add(total)
+			}
 		}
 		if r.BrokerTotalEUR != nil {
 			a.Broker = money(*r.BrokerTotalEUR)
@@ -289,6 +291,14 @@ func (s *server) pageOverview(ctx context.Context) (*pageOverview, error) {
 	}
 	out.Total = money(sum.StringFixed(2))
 	return out, nil
+}
+
+// euro writes a euro figure, or a dash when it is not known.
+func euro(text *string) string {
+	if text == nil {
+		return "—"
+	}
+	return money(*text)
 }
 
 // money writes a euro amount with thousands separators: 17545.51 -> 17,545.51.

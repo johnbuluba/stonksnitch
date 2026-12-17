@@ -311,3 +311,13 @@ func Lookup(obj map[string]any, name string) any {
 	}
 	return nil
 }
+
+// Need parses an amount that must be there: an absent or empty value is an
+// error, not zero. A position read as worth nothing because the broker
+// renamed a field would make a total silently wrong.
+func Need(text string) (decimal.Decimal, error) {
+	if text == "" {
+		return decimal.Zero, errors.New("is missing")
+	}
+	return decimal.NewFromString(text)
+}

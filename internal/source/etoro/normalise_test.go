@@ -1,6 +1,7 @@
 package etoro
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -92,7 +93,7 @@ func TestNormalisePortfolio(t *testing.T) {
 }
 
 func TestNormaliseEmptyPortfolioIsFlagged(t *testing.T) {
-	if recs := norm(t, "portfolio", `{"clientPortfolio":{"credit":0,"positions":[],"mirrors":[]}}`); !recs.EmptySnapshot {
+	if recs := norm(t, "portfolio", `{"clientPortfolio":{"credit":0,"positions":[],"mirrors":[]}}`); len(recs.Empty) != 1 {
 		t.Errorf("%+v", recs)
 	}
 }
@@ -158,6 +159,15 @@ func TestNormaliseBadShapes(t *testing.T) {
 	} {
 		if _, err := (etoro{}).Normalise(source.Stored{Endpoint: endpoint, Content: []byte(body), FetchedAt: fetched}, source.Env{}); err == nil {
 			t.Errorf("%s: no error for %s", endpoint, body)
+		}
+	}
+}
+
+func TestNormaliseMissingValueFailsTheDocument(t *testing.T) {
+	for _, drop := range []string{`"amount":100,`, `"isBuy":true,`, `"pnL":10.5,`, `"credit":267.5,`} {
+		broken := strings.Replace(portfolioBody, drop, "", 1)
+		if _, err := (etoro{}).Normalise(source.Stored{Endpoint: "portfolio", FetchedAt: fetched, Content: []byte(broken)}, source.Env{}); err == nil {
+			t.Errorf("no error without %s", drop)
 		}
 	}
 }
