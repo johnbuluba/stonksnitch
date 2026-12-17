@@ -367,8 +367,16 @@ func percent(share *string) (string, int) {
 		return "—", 0
 	}
 	pct := d.Mul(decimal.NewFromInt(100))
-	width := int(pct.IntPart())
-	return pct.StringFixed(1) + " %", max(0, min(width, 100))
+	// The width is in hundredths of a percent until scaled.
+	return pct.StringFixed(1) + " %", int(d.Mul(decimal.NewFromInt(10000)).IntPart())
+}
+
+// scaled turns a share into a bar width in percent of the largest share.
+func scaled(share, largest int) int {
+	if largest <= 0 || share <= 0 {
+		return 0
+	}
+	return max(1, min(100, (share*100+largest/2)/largest))
 }
 
 // signed writes an amount with its sign and says whether it is a gain.
@@ -439,6 +447,24 @@ func (s *server) insights(ctx context.Context, out *pageOverview) {
 				Brokers: h.Brokers, Value: euro(h.EquityEUR), Share: share, Width: width})
 		}
 	}
+	// Bars compare the rows with each other: the largest fills the cell.
+	if len(out.Holdings) > 0 {
+		largest := out.Holdings[0].Width
+		for i := range out.Holdings {
+			out.Holdings[i].Width = scaled(out.Holdings[i].Width, largest)
+		}
+	}
+	defer func() {
+		for _, list := range []*[]pageSlice{&out.ByClass, &out.ByBroker} {
+			if len(*list) == 0 {
+				continue
+			}
+			largest := (*list)[0].Width
+			for i := range *list {
+				(*list)[i].Width = scaled((*list)[i].Width, largest)
+			}
+		}
+	}()
 	for by, into := range map[string]*[]pageSlice{"asset_class": &out.ByClass, "broker": &out.ByBroker} {
 		rows, err := s.Data.Allocation(ctx, by)
 		if err != nil {

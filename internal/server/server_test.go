@@ -973,7 +973,7 @@ func TestPageShowsChangesHoldingsAndAllocation(t *testing.T) {
 	in := getWithCookie(f, "/", cookieFor(readToken)).Body.String()
 	// 1 day: -150.33 + 0.52 = -149.81 over the two accounts that have a
 	// figure, against 16500.66 + 148.00 before: -0.90 %. 7 days: one account.
-	for _, want := range []string{"Largest holdings", "WRLD", "World ETF", "etoro, freedom24", "9,000.00", "56.3 %", `width: 56%`,
+	for _, want := range []string{"Largest holdings", "WRLD", "World ETF", "etoro, freedom24", "9,000.00", "56.3 %", `width: 100%`, `width: 2%`,
 		"and 5 smaller holdings", "Where it is", "stock", "67.0 %", "cash", "91.4 %",
 		"1 day (2 of 3 accounts)", "−149.81", "(−0.90 %)", "7 days (1 of 3 accounts)", "&#43;350.33"} {
 		if !strings.Contains(in, want) {
