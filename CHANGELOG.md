@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/johnbuluba/stonksnitch/compare/v0.6.0...v0.7.0) (2026-12-17)
+
+
+### Features
+
+* import eToro account statements ([fe299bc](https://github.com/johnbuluba/stonksnitch/commit/fe299bc4088cb59f8e45ac921d32621117e59fb4))
+
 ## [0.6.0](https://github.com/johnbuluba/stonksnitch/compare/v0.5.0...v0.6.0) (2026-12-17)
 
 
