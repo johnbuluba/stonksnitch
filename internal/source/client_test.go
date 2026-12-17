@@ -283,7 +283,9 @@ type fakeObserver struct {
 func (o *fakeObserver) BrokerRequest(kind, method string, status int, _ time.Duration) {
 	o.requests = append(o.requests, kind+" "+method+" "+http.StatusText(status))
 }
-func (o *fakeObserver) BrokerRetry(kind, reason string) { o.retries = append(o.retries, kind+" "+reason) }
+func (o *fakeObserver) BrokerRetry(kind, reason string) {
+	o.retries = append(o.retries, kind+" "+reason)
+}
 
 func TestObserverCalled(t *testing.T) {
 	var calls atomic.Int32
