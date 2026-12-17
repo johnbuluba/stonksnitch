@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -150,5 +151,65 @@ func TestChangesCompareWithEarlierDays(t *testing.T) {
 	}
 	if str(r.Pct1D) != "0.1000" || str(r.Pct7D) != "0.2100" {
 		t.Errorf("pct 1d %s 7d %s", str(r.Pct1D), str(r.Pct7D))
+	}
+}
+
+func TestMoversCompareEachPositionWithItselfEarlier(t *testing.T) {
+	s := testStore(t)
+	mk := func(account string, day int, key, symbol, qty, price, equity, side string) model.Position {
+		p := pos(account, date(2026, 12, day), key, equity)
+		p.Symbol, p.Currency, p.Quantity, p.Price, p.Side = symbol, "EUR", dec(qty), dec(price), side
+		ticker, _, _ := strings.Cut(symbol, ".")
+		p.Instrument = model.InstrumentRef{Key: symbol, Ticker: ticker, Market: "US", Kind: model.Stock}
+		return p
+	}
+	apply := func(conn, account string, day int, positions ...model.Position) {
+		t.Helper()
+		recs := model.Records{Snapshots: []model.AccountDate{{Account: account, Date: date(2026, 12, day)}}, Positions: positions}
+		if err := s.ApplyRecords(ctx, conn, rawDoc(t, s, conn, fmt.Sprint(conn, day)), 1, recs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("f24", "a", 10, mk("a", 10, "1", "ACME.US", "10", "88", "880", "long"))
+	apply("f24", "a", 16, mk("a", 16, "1", "ACME.US", "10", "100", "1000", "long"))
+	apply("f24", "a", 17, mk("a", 17, "1", "ACME.US", "10", "110", "1100", "long"))
+	apply("etoro", "t", 16,
+		mk("t", 16, "1", "ACME", "5", "100", "500", "long"),
+		mk("t", 16, "3", "WRLD", "2", "50", "100", "long"),
+		mk("t", 16, "5", "DROP", "1", "100", "100", "short"))
+	apply("etoro", "t", 17,
+		mk("t", 17, "1", "ACME", "5", "110", "550", "long"),
+		mk("t", 17, "3", "WRLD", "3", "60", "180", "long"), // more was bought: not a move
+		mk("t", 17, "4", "FRSH", "1", "10", "10", "long"),  // new: nothing to compare with
+		mk("t", 17, "5", "DROP", "1", "90", "110", "short"))
+
+	rows, err := s.Movers(ctx, 1)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%d rows, %v: %+v", len(rows), err, rows)
+	}
+	acme, drop := rows[0], rows[1]
+	// The same share at two brokers moves as one holding.
+	if acme.Symbol != "ACME" || acme.Brokers != "etoro, f24" || acme.Compared != 2 || str(acme.PriceChange) != "0.1000" ||
+		str(acme.ValueChangeEUR) != "150.00" || str(acme.EquityEUR) != "1650.00" {
+		t.Errorf("ACME %+v: price %s, value %s, equity %s", acme, str(acme.PriceChange), str(acme.ValueChangeEUR), str(acme.EquityEUR))
+	}
+	// A short position gains when the price falls.
+	if drop.Symbol != "DROP" || str(drop.PriceChange) != "0.1000" || str(drop.ValueChangeEUR) != "10.00" {
+		t.Errorf("DROP %+v: price %s, value %s", drop, str(drop.PriceChange), str(drop.ValueChangeEUR))
+	}
+
+	// Seven days back only one of the brokers has a snapshot.
+	rows, err = s.Movers(ctx, 7)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("7 days: %d rows, %v: %+v", len(rows), err, rows)
+	}
+	if r := rows[0]; r.Symbol != "ACME" || r.Compared != 1 || r.Positions != 2 || str(r.PriceChange) != "0.2500" || str(r.ValueChangeEUR) != "220.00" {
+		t.Errorf("7 days %+v: price %s, value %s", r, str(r.PriceChange), str(r.ValueChangeEUR))
+	}
+	if rows, err = s.Movers(ctx, 30); err != nil || len(rows) != 0 {
+		t.Errorf("30 days: %d rows, %v", len(rows), err)
+	}
+	if _, err := s.Movers(ctx, 2); err == nil {
+		t.Error("an unsupported period was accepted")
 	}
 }

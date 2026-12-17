@@ -86,6 +86,23 @@
 {{else}}
 <p class="empty">No positions have been read yet.</p>
 {{end}}
+{{if .Overview.Movers}}
+<h2>Moved most in a day</h2>
+<table>
+<thead><tr><th>Holding</th><th>Held at</th><th>Change (EUR)</th><th>Price</th></tr></thead>
+<tbody>
+{{range .Overview.Movers}}
+<tr>
+  <td><div class="name">{{.Symbol}}</div><div class="sub">{{.Name}}</div></td>
+  <td>{{.Brokers}}</td>
+  <td class="num {{.Tone}}">{{.Amount}}</td>
+  <td class="num {{.Tone}}">{{.Pct}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+<p class="sub">Positions held in the same quantity on both days; the rest and other periods are in <code>/api/v1/movers</code>.</p>
+{{end}}
 {{if .Overview.Holdings}}
 <h2>Largest holdings</h2>
 <table>

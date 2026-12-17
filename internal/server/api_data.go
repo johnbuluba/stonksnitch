@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ type Data interface {
 	Holdings(ctx context.Context) ([]store.HoldingRow, error)
 	Allocation(ctx context.Context, by string) ([]store.AllocationRow, error)
 	Changes(ctx context.Context) ([]store.ChangeRow, error)
+	Movers(ctx context.Context, days int) ([]store.MoverRow, error)
 }
 
 // rebuildingHeader is set on data answers given while the derived data is
@@ -254,6 +256,24 @@ func (s *server) allocation(w http.ResponseWriter, r *http.Request) {
 	s.writeRows(w, r, rows)
 }
 
+func (s *server) movers(w http.ResponseWriter, r *http.Request) {
+	days := 1
+	if text := r.URL.Query().Get("days"); text != "" {
+		n, err := strconv.Atoi(text)
+		if err != nil || (n != 1 && n != 7 && n != 30) {
+			badRequest(w, "days must be 1, 7 or 30")
+			return
+		}
+		days = n
+	}
+	rows, err := s.Data.Movers(r.Context(), days)
+	if err != nil {
+		s.fail(w, r, "reading movers failed", err)
+		return
+	}
+	s.writeRows(w, r, rows)
+}
+
 func (s *server) changes(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.Data.Changes(r.Context())
 	if err != nil {
@@ -336,6 +356,7 @@ type pageOverview struct {
 	// Changes is how the total moved; Holdings the largest holdings, with
 	// MoreHoldings counting the rest; the two allocations split everything.
 	Changes      []pageChange
+	Movers       []pageMover
 	Holdings     []pageHolding
 	MoreHoldings int
 	ByClass      []pageSlice
@@ -343,6 +364,11 @@ type pageOverview struct {
 }
 
 type pageChange struct{ Label, Amount, Pct, Tone string }
+
+type pageMover struct{ Symbol, Name, Brokers, Amount, Pct, Tone string }
+
+// topMovers is how many gains and how many losses the page lists.
+const topMovers = 3
 
 type pageHolding struct {
 	Symbol, Name, Class, Brokers, Value, Share string
@@ -435,6 +461,42 @@ func (s *server) insights(ctx context.Context, out *pageOverview) {
 			}
 			out.Changes = append(out.Changes, pc)
 		}
+	}
+	if rows, err := s.Data.Movers(ctx, 1); err != nil {
+		log.Error("status page: reading movers failed", "err", err)
+	} else {
+		// The rows come largest gain first: the gains from the top, the
+		// losses from the bottom.
+		mover := func(r store.MoverRow, sign int) (pageMover, bool) {
+			if r.ValueChangeEUR == nil {
+				return pageMover{}, false
+			}
+			moved, err := decimal.NewFromString(*r.ValueChangeEUR)
+			if err != nil || moved.Sign() != sign {
+				return pageMover{}, false
+			}
+			m := pageMover{Symbol: r.Symbol, Name: r.Name, Brokers: r.Brokers}
+			m.Amount, m.Tone = signed(moved, "", 2)
+			if r.PriceChange != nil {
+				if pct, err := decimal.NewFromString(*r.PriceChange); err == nil {
+					m.Pct, _ = signed(pct.Mul(decimal.NewFromInt(100)), " %", 2)
+				}
+			}
+			return m, true
+		}
+		for i := 0; i < len(rows) && i < topMovers; i++ {
+			if m, ok := mover(rows[i], 1); ok {
+				out.Movers = append(out.Movers, m)
+			}
+		}
+		var losses []pageMover
+		for i := len(rows) - 1; i >= 0 && len(rows)-1-i < topMovers; i-- {
+			if m, ok := mover(rows[i], -1); ok {
+				losses = append(losses, m)
+			}
+		}
+		slices.Reverse(losses)
+		out.Movers = append(out.Movers, losses...)
 	}
 	if rows, err := s.Data.Holdings(ctx); err != nil {
 		log.Error("status page: reading holdings failed", "err", err)

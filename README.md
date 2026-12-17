@@ -37,6 +37,8 @@ eToro (its API does not have them; a statement import is planned).
 - **Holdings and allocation**: the same share held at two brokers is one
   holding, whatever each broker calls it (see [Instruments](#instruments));
   everything is split by kind, broker or currency.
+- **Movers**: which holdings gained and lost most over a day, a week or a
+  month, from the brokers' own prices.
 - **Changes**: the value against one, seven and thirty days earlier. A
   change is left empty when no figure is close enough to that day.
 - **Transactions**: trades, currency conversions, deposits, withdrawals,
@@ -264,6 +266,7 @@ statement file in a later stage.
 | `GET /api/v1/holdings` | read | what you hold, merged across brokers by instrument (a contract on a share is its own row), with ISIN, market and what the match rests on, largest first, with each holding's share |
 | `GET /api/v1/allocation[?by=asset_class\|broker\|currency]` | read | everything held, cash included, split one way |
 | `GET /api/v1/changes` | read | each account's latest value against one, seven and thirty days earlier |
+| `GET /api/v1/movers?days=1` | read | how each holding moved over 1, 7 or 30 days: the price in its own currency and the value in euro, over the positions held in the same quantity on both days; largest gain first |
 | `GET /api/v1/raw?connection=&endpoint=&limit=` | admin | stored answers, newest first, without content |
 | `GET /api/v1/raw/{id}` | admin | one stored answer, exactly as the broker sent it |
 

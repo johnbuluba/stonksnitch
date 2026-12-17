@@ -155,3 +155,73 @@ func (s *Store) Changes(ctx context.Context) ([]ChangeRow, error) {
 	}
 	return rows, nil
 }
+
+// MoverRow is how one holding moved over a period: each of its positions
+// against the same position on the earlier day.
+type MoverRow struct {
+	Symbol  string `bun:"symbol" json:"symbol"`
+	Name    string `bun:"name" json:"name"`
+	ISIN    string `bun:"isin" json:"isin"`
+	Market  string `bun:"market" json:"market"`
+	Form    string `bun:"form" json:"form"`
+	Brokers string `bun:"brokers" json:"brokers"`
+	// Positions is how many positions the holding has now; Compared how
+	// many of them were there, in the same quantity, on the earlier day.
+	Positions int     `bun:"positions" json:"positions"`
+	Compared  int     `bun:"compared" json:"compared"`
+	EquityEUR *string `bun:"equity_eur" json:"equity_eur"`
+	// PriceChange is the move of the price in its own currency, as a
+	// fraction, in the holder's favour (a short gains when the price
+	// falls), weighted by what each compared position is worth.
+	PriceChange *string `bun:"price_change" json:"price_change"`
+	// ValueChangeEUR is what the compared positions gained in euro,
+	// exchange rates included.
+	ValueChangeEUR *string `bun:"value_change_eur" json:"value_change_eur"`
+}
+
+// moverSlack is, per period in days, how much older than that the earlier
+// snapshot may be: a weekend, or a little more further out.
+var moverSlack = map[int]int{1: 4, 7: 4, 30: 7}
+
+// Movers returns the holdings whose positions can be compared with the
+// same positions `days` days before each account's latest snapshot, the
+// largest gain in euro first. A position that is new or whose quantity
+// changed is left out: its change in value is not a move of the price.
+func (s *Store) Movers(ctx context.Context, days int) ([]MoverRow, error) {
+	slack, ok := moverSlack[days]
+	if !ok {
+		return nil, fmt.Errorf("store: movers over %d days: the period is not one of 1, 7, 30", days)
+	}
+	rows := []MoverRow{}
+	err := s.db.NewRaw(`WITH `+latestDays+`,
+		earlier AS (
+			SELECT d.connection, d.account_id, d.day, (
+				SELECT max(sd.day) FROM snapshot_days sd
+				WHERE sd.connection = d.connection AND sd.account_id = d.account_id
+				  AND sd.day <= d.day - ?::int AND sd.day >= d.day - ?::int) AS then_day
+			FROM days d),
+		p AS (
+			SELECT coalesce('i:' || ps.instrument_id, 's:' || upper(ps.symbol)) AS held, ps.instrument_id, ps.form,
+				upper(ps.symbol) AS symbol, ps.name, ps.connection,
+				`+eur("ps.equity", "ps.currency", "ps.day")+` AS equity_eur,
+				(o.position_key IS NOT NULL) AS compared,
+				(ps.price / o.price - 1) * CASE WHEN ps.side = 'short' THEN -1 ELSE 1 END AS pct,
+				`+eur("ps.equity", "ps.currency", "ps.day")+` - `+eur("o.equity", "o.currency", "o.day")+` AS moved
+			FROM position_snapshots ps JOIN earlier e USING (connection, account_id, day)
+			LEFT JOIN position_snapshots o ON o.connection = ps.connection AND o.account_id = ps.account_id AND o.day = e.then_day
+				AND o.position_key = ps.position_key AND o.quantity = ps.quantity AND o.price > 0)
+		SELECT coalesce(nullif(max(i.ticker), ''), max(p.symbol)) AS symbol, coalesce(nullif(max(i.name), ''), max(p.name)) AS name,
+			coalesce(max(i.isin), '') AS isin, coalesce(max(i.market), '') AS market, p.form,
+			string_agg(DISTINCT p.connection, ', ' ORDER BY p.connection) AS brokers,
+			count(*)::int AS positions, (count(*) FILTER (WHERE p.compared))::int AS compared,
+			round(sum(p.equity_eur), 2)::text AS equity_eur,
+			round(coalesce(sum(p.pct * p.equity_eur) / nullif(sum(p.equity_eur) FILTER (WHERE p.compared), 0), avg(p.pct)), 4)::text AS price_change,
+			round(sum(p.moved), 2)::text AS value_change_eur
+		FROM p LEFT JOIN instruments i ON i.id = p.instrument_id
+		GROUP BY p.held, p.form HAVING count(*) FILTER (WHERE p.compared) > 0
+		ORDER BY sum(p.moved) DESC NULLS LAST, 1, p.form, p.held`, nil, nil, days, days+slack).Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: movers: %w", err)
+	}
+	return rows, nil
+}

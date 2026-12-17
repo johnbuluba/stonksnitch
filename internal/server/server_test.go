@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -84,6 +85,7 @@ func (f *fakeRaw) RawBytes(_ context.Context, connection string) (int64, error) 
 
 type fakeData struct {
 	allocationBy  []string
+	moverDays     []int
 	rebuilding    bool
 	overviewCalls int
 	overview      []store.OverviewRow
@@ -137,6 +139,14 @@ func (d *fakeData) Changes(context.Context) ([]store.ChangeRow, error) {
 		{Connection: "etoro", Account: "trading", Day: "2026-12-17", TotalEUR: sp("16350.33"), Change1D: sp("-150.33"), Pct1D: sp("-0.0091"), Change7D: sp("350.33")},
 		{Connection: "ibkr", Account: "U0000000", Day: "2026-12-16", TotalEUR: sp("148.52"), Change1D: sp("0.52")},
 		{Connection: "freedom24", Account: "freedom24", Day: "2026-12-17", TotalEUR: sp("1400.67")},
+	}, nil
+}
+func (d *fakeData) Movers(_ context.Context, days int) ([]store.MoverRow, error) {
+	d.moverDays = append(d.moverDays, days)
+	return []store.MoverRow{
+		{Symbol: "GAIN", Name: "Gainer Inc", Brokers: "etoro", Positions: 1, Compared: 1, PriceChange: sp("0.1000"), ValueChangeEUR: sp("120.00")},
+		{Symbol: "FLAT", Brokers: "etoro", Positions: 1, Compared: 1, PriceChange: sp("0.0000"), ValueChangeEUR: sp("0.00")},
+		{Symbol: "LOSS", Name: "Loser Plc", Brokers: "ibkr", Positions: 1, Compared: 1, PriceChange: sp("-0.0500"), ValueChangeEUR: sp("-80.00")},
 	}, nil
 }
 func (d *fakeData) Rebuilding(context.Context) (bool, error) { return d.rebuilding, nil }
@@ -945,7 +955,8 @@ func TestScrapesDoNotRunTheOverviewEveryTime(t *testing.T) {
 
 func TestInsightEndpoints(t *testing.T) {
 	f := newFixture(t, readToken, adminToken)
-	for _, path := range []string{"/api/v1/holdings", "/api/v1/allocation", "/api/v1/allocation?by=broker", "/api/v1/changes", "/api/v1/holdings?format=csv"} {
+	for _, path := range []string{"/api/v1/holdings", "/api/v1/allocation", "/api/v1/allocation?by=broker", "/api/v1/changes", "/api/v1/holdings?format=csv",
+		"/api/v1/movers", "/api/v1/movers?days=7", "/api/v1/movers?format=csv"} {
 		if rec := f.do("GET", path, ""); rec.Code != 401 {
 			t.Errorf("%s without a token: %d", path, rec.Code)
 		}
@@ -956,6 +967,14 @@ func TestInsightEndpoints(t *testing.T) {
 	if rec := f.do("GET", "/api/v1/allocation?by=name", readToken); rec.Code != 400 {
 		t.Errorf("unknown dimension: %d", rec.Code)
 	}
+	for _, bad := range []string{"2", "x", "-1"} {
+		if rec := f.do("GET", "/api/v1/movers?days="+bad, readToken); rec.Code != 400 {
+			t.Errorf("movers over %s days: %d", bad, rec.Code)
+		}
+	}
+	if got := fmt.Sprint(f.data.moverDays); got != "[1 7 1]" {
+		t.Errorf("periods asked for: %s", got)
+	}
 	if got := strings.Join(f.data.allocationBy, ","); got != "asset_class,broker" {
 		t.Errorf("dimensions asked for: %s", got)
 	}
@@ -965,7 +984,7 @@ func TestPageShowsChangesHoldingsAndAllocation(t *testing.T) {
 	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
 	f.data.overview = overviewRows()
 	out := f.do("GET", "/", "").Body.String()
-	for _, hidden := range []string{"Largest holdings", "WRLD", "9,000.00", "Where it is"} {
+	for _, hidden := range []string{"Largest holdings", "WRLD", "9,000.00", "Where it is", "Moved most", "GAIN"} {
 		if strings.Contains(out, hidden) {
 			t.Errorf("the page shows %q without a login", hidden)
 		}
@@ -974,11 +993,15 @@ func TestPageShowsChangesHoldingsAndAllocation(t *testing.T) {
 	// 1 day: -150.33 + 0.52 = -149.81 over the two accounts that have a
 	// figure, against 16500.66 + 148.00 before: -0.90 %. 7 days: one account.
 	for _, want := range []string{"Largest holdings", "WRLD", "World ETF", "etoro, freedom24", "9,000.00", "56.3 %", `width: 100%`, `width: 2%`,
-		"and 5 smaller holdings", "matched by ticker only", "Where it is", "stock", "67.0 %", "cash", "91.4 %",
+		"and 5 smaller holdings", "matched by ticker only",
+		"Moved most in a day", "GAIN", "Gainer Inc", "&#43;120.00", "&#43;10.00 %", "LOSS", "−80.00", "−5.00 %", "Where it is", "stock", "67.0 %", "cash", "91.4 %",
 		"1 day (2 of 3 accounts)", "−149.81", "(−0.90 %)", "7 days (1 of 3 accounts)", "&#43;350.33"} {
 		if !strings.Contains(in, want) {
 			t.Errorf("logged-in page lacks %q", want)
 		}
+	}
+	if strings.Contains(in, "FLAT") {
+		t.Error("a holding that did not move is listed as a mover")
 	}
 	if strings.Contains(in, "30 days") {
 		t.Error("a 30-day change is shown although no account has one")
