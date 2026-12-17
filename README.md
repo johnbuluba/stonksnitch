@@ -2,13 +2,243 @@
 
 It tells on all your brokers.
 
-A read-only, self-hosted gateway that collects positions, cash and
-transactions from multiple brokers into one normalised model, and hands them
-to whatever wants to read them (CSV files, SQL, dashboards).
+A read-only, self-hosted gateway to your broker accounts. Brokers plug in on
+one side; on the other, one service holds what they report and hands it to
+whatever wants to read it. Think of what Prowlarr is for indexers.
 
-Think of what Prowlarr is for indexers: brokers plug in on one side, outputs
-on the other.
+**Status: stage 0.** stonksnitch connects to the brokers on a schedule and
+stores every answer, untouched, in PostgreSQL. It does not yet turn those
+answers into positions, values and transactions: that is the next stage, and
+it is being written against real stored answers instead of documentation.
+The broker modules were built from the brokers' documentation and have not
+all been run against live accounts yet.
 
-Status: design stage, no code yet.
+| Broker | How | What is fetched |
+|---|---|---|
+| Interactive Brokers | Flex Web Service | Activity Flex statements (trades, cash, positions, corporate actions) |
+| Freedom24 | Tradernet API, signed key pair | positions and cash, trades, cash flows, monthly broker report |
+| eToro | public API, Real key with Read permission | portfolio (incl. CFDs and copies), balances, trade history, instruments |
 
-Planned first brokers: Interactive Brokers, eToro, Freedom24.
+## Safety model
+
+- **Read-only by construction.** Every request to a broker goes through one
+  client that refuses, before sending, anything that is not on a short
+  hard-coded list of reading endpoints. There is no code path that places an
+  order or moves money. Redirects are never followed.
+- **Raw data is never changed.** Stored answers are append-only: the code
+  contains no statement that updates or deletes them.
+- **Secrets stay in the environment.** Keys are read from environment
+  variables, never from the config file, and are removed from every log
+  line, stored error and API answer.
+
+## Run it
+
+You need PostgreSQL 16 or newer and a config file (see
+[`examples/config.yaml`](examples/config.yaml)).
+
+```sh
+docker build -t stonksnitch .
+
+docker run -d --name stonksnitch -p 8080:8080 \
+  -v "$PWD/config.yaml:/config/config.yaml:ro" \
+  -e STONKSNITCH_CONFIG=/config/config.yaml \
+  -e STONKSNITCH_DATABASE__URL='postgres://user:password@host:5432/stonksnitch' \
+  -e STONKSNITCH_API__READ_TOKEN='choose-a-long-random-string' \
+  -e STONKSNITCH_API__ADMIN_TOKEN='choose-another-one' \
+  -e IBKR_FLEX_TOKEN='...' \
+  stonksnitch
+```
+
+Open <http://localhost:8080/> for the status page. The service creates its
+tables at start. It runs as a non-root user and needs no writable disk.
+
+Commands:
+
+| Command | What it does |
+|---|---|
+| `stonksnitch serve` | the service: scheduled syncs, API, status page, metrics |
+| `stonksnitch sync [--connection NAME]` | sync once and exit |
+| `stonksnitch config check` | print the effective configuration with secrets masked, and each connection's state |
+| `stonksnitch migrate up \| down \| status` | database migrations (also applied by `serve` and `sync`) |
+| `stonksnitch version` | print the version |
+
+## Configuration
+
+Settings come from three layers, later ones winning: built-in defaults, the
+YAML file named by `--config` or `STONKSNITCH_CONFIG`, and environment
+variables with the prefix `STONKSNITCH_` and a double underscore between
+levels (`STONKSNITCH_DATABASE__URL` sets `database.url`). An unknown key in
+the file is an error; prefixed environment variables that name no setting
+are ignored, because Kubernetes injects some next to a Service of the same
+name.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `listen` | `:8080` | address of the HTTP server |
+| `base_currency` | `EUR` | currency of totals (used from stage 1) |
+| `log.level` | `info` | `debug`, `info`, `warn` or `error` |
+| `log.format` | `json` | `json` or `text` |
+| `database.url` | — | PostgreSQL URL; required |
+| `database.connect_wait` | `60s` | how long to wait for the database at start |
+| `database.slow_query` | `500ms` | statements slower than this are logged as warnings |
+| `api.read_token` | — | bearer token for reading |
+| `api.admin_token` | — | bearer token for triggering syncs and reading raw answers |
+
+Without tokens the API refuses every request.
+
+### Connections
+
+A connection is one login at one broker; a broker may appear several times.
+
+```yaml
+connections:
+  - name: ibkr-main          # lower-case letters, digits, dashes
+    kind: ibkr               # ibkr, freedom24 or etoro
+    interval: 6h             # how often to sync (minimum 15m)
+    settings:
+      query_id: "123456"
+      key_expires_on: "2027-12-01"   # optional, any broker: warns 14 days ahead
+    secrets:
+      token: IBKR_FLEX_TOKEN         # the NAME of an environment variable
+```
+
+A connection whose variable is unset, empty or still `REPLACE_ME` shows as
+"not configured" and is skipped; the others keep running. You can add
+brokers one at a time.
+
+## Getting read-only keys
+
+### Interactive Brokers
+
+1. Client Portal → **Performance & Reports → Flex Queries** → create an
+   **Activity Flex Query**, format **XML**, with the sections Trades
+   (**Executions** only: orders and closed lots would duplicate rows), Cash
+   Transactions, Corporate Actions, Transfers, Open Positions, Cash Report,
+   Net Asset Value (NAV) in Base, Financial Instrument Information. The
+   period you pick does not matter; stonksnitch asks for the dates it needs.
+   Note the **Query ID**: it is the `query_id` setting.
+2. **Flex Web Service Configuration** → enable it and generate a token with
+   the longest expiry offered, restricted to your IP address when you can.
+   It is the `token` secret. Put the expiry date into `key_expires_on`.
+3. Optional: set `opened_on: "YYYY-MM-DD"` to read the whole history on the
+   first sync. Without it the first sync reads the last 365 days.
+
+Statements are complete up to the previous day's close.
+
+### Freedom24
+
+Profile settings → API keys → generate a public and a private key:
+`public_key` and `private_key`. The private key only signs requests and is
+never sent. Freedom24 does not offer read-only keys, so the restriction is
+in stonksnitch: it sends only `getPositionJson`, `getTradesHistory`,
+`getUserCashFlows` and `getBrokerReport`.
+
+### eToro
+
+Settings → Trading → **API Key Management** → Create New Key with
+environment **Real** and permission **Read** only. The public API key is
+`api_key`, the generated user key is `user_key`. eToro's API has no dated
+dividends, deposits or overnight fees; those will come from the account
+statement file in a later stage.
+
+## API
+
+`Authorization: Bearer <token>`. Read routes accept either token.
+
+| Route | Token | Answer |
+|---|---|---|
+| `GET /` | none | status page |
+| `GET /healthz`, `GET /readyz` | none | liveness; readiness (database reachable) |
+| `GET /metrics` | none | Prometheus metrics |
+| `GET /api/v1/connections` | read | every connection: state, last and next sync, failures, key expiry |
+| `GET /api/v1/health` | read | `ok` or `degraded`, with the list of what needs you |
+| `POST /api/v1/sync[?connection=NAME]` | admin | start a sync now (`202`); `409` if it is running or not usable |
+| `GET /api/v1/raw?connection=&endpoint=&limit=` | admin | stored answers, newest first, without content |
+| `GET /api/v1/raw/{id}` | admin | one stored answer, exactly as the broker sent it |
+
+The status page shows sync state only. Put the service behind your VPN or
+an authenticating proxy anyway: later stages add account values to it.
+
+## Monitoring
+
+Every failed sync is classified where the failure is detected, and the class
+shows on the status page, in the API, in the logs and in the metrics:
+
+| Class | Page says | Meaning | What to do |
+|---|---|---|---|
+| `auth` | key problem | the broker refuses the key: expired, revoked, IP-restricted | create a new key |
+| `config` | settings problem | a setting is wrong, e.g. an unknown query id | fix the configuration |
+| `unavailable` | broker unavailable | network error or the broker is down | nothing; it is retried |
+| `rate_limited` | broker unavailable | still throttled after waiting | nothing; it is retried |
+| `bad_response` | unexpected answer | the broker answered something its API does not document | check the log; the module may need an update |
+| `internal` | failed | a fault in stonksnitch or its database | check the log |
+
+A failed sync is tried again after 30 minutes. Key and settings problems
+wait a whole interval instead: retrying cannot fix them, and Interactive
+Brokers blocks a token after repeated failures.
+
+Brokers do not say when a key will expire. Set `key_expires_on` on a
+connection and stonksnitch warns 14 days ahead.
+
+Metrics (all prefixed `stonksnitch_`; labels are connection names, broker
+kinds and classes, never account data):
+
+| Metric | Meaning |
+|---|---|
+| `connection_configured{connection,kind}` | 1 usable, 0 not configured or invalid |
+| `sync_last_success_timestamp_seconds{connection}` | start of the last successful sync |
+| `sync_last_run_timestamp_seconds{connection}`, `sync_last_run_ok{connection}` | the last sync and whether it succeeded |
+| `sync_failing{connection,class}` | 1 while the last sync failed, with the reason |
+| `sync_consecutive_failures{connection}` | failed syncs since the last good one |
+| `sync_runs_total{connection,result}`, `sync_duration_seconds{connection}` | finished syncs by result; how long they took |
+| `sync_running{connection}` | 1 while a sync is in progress |
+| `raw_documents{connection}`, `raw_bytes{connection}`, `raw_documents_new_total{connection}` | what is stored |
+| `connection_key_expiry_timestamp_seconds{connection}` | from `key_expires_on` |
+| `broker_requests_total{kind,method,status}`, `broker_request_duration_seconds{kind}`, `broker_retries_total{kind,reason}` | every request sent to a broker |
+| `scheduler_last_tick_timestamp_seconds` | the scheduler is alive |
+| `http_requests_total{route,status}` | requests to stonksnitch itself |
+| `build_info{version}` | always 1 |
+
+[`examples/prometheus-rules.yaml`](examples/prometheus-rules.yaml) has six
+alerts built on them: key problem, key expiring, sync failing, sync stale,
+scheduler stuck, service down.
+
+## Logging
+
+Structured logs on standard error, JSON by default (`log.format: text` for
+reading by eye), times in UTC. Every line written during a sync carries
+`connection`, `kind` and `run_id`; every HTTP request has a `request_id`,
+also returned as `X-Request-Id`.
+
+| Level | Shows |
+|---|---|
+| `error` | failed syncs, failed database statements, recovered panics |
+| `warn` | retries, connections that cannot be used, slow queries, refused API tokens |
+| `info` | start-up, migrations, each sync's start and result, API requests |
+| `debug` | every request to a broker (method, path, status, size, duration) and every SQL statement, without arguments |
+
+Query strings, request headers, request bodies and SQL arguments are never
+logged, and known secrets are removed from whatever is.
+
+## Development
+
+```sh
+docker run -d --rm --name stonk-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17
+export STONKSNITCH_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres
+go vet ./... && go test -race ./...
+```
+
+Without `STONKSNITCH_TEST_DATABASE_URL` the database tests are skipped.
+Tests never call a real broker, and fixtures are invented: do not commit
+real account data.
+
+Layout: `internal/source` is the broker interface, the read-only HTTP client
+and the failure classes; each broker is a package below it that registers
+itself. `internal/engine` runs and schedules syncs, `internal/store` is
+PostgreSQL (Bun over raw SQL, migrations in `internal/store/migrations`),
+`internal/server` is HTTP. A new broker is one package plus a blank import
+in `cmd/stonksnitch/commands.go`.
+
+## License
+
+[MIT](LICENSE).

@@ -1,0 +1,52 @@
+# Example Prometheus alert rules for stonksnitch. Load the file with
+# `rule_files:` or wrap the groups in a PrometheusRule.
+#
+# A connection that is simply not configured yet raises nothing:
+# stonksnitch_connection_configured == 0 is a state, not an alert.
+groups:
+  - name: stonksnitch
+    rules:
+      - alert: StonksnitchKeyProblem
+        expr: stonksnitch_sync_failing{class="auth"} == 1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'The broker refuses the key of {{ $labels.connection }}'
+          description: 'The key is expired, revoked or restricted to another IP address. Create a new one at the broker and update the secret; the status page shows the broker''s message.'
+
+      - alert: StonksnitchKeyExpiring
+        expr: stonksnitch_connection_key_expiry_timestamp_seconds - time() < 14 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: 'The key of {{ $labels.connection }} expires in under 14 days'
+          description: 'Create a new key at the broker, update the secret and the key_expires_on setting.'
+
+      - alert: StonksnitchSyncFailing
+        expr: stonksnitch_sync_consecutive_failures >= 3 unless on (connection) stonksnitch_sync_failing{class="auth"}
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.connection }} failed {{ $value }} syncs in a row'
+          description: 'See the status page for the reason: broker unavailable, unexpected answer, or a settings problem.'
+
+      - alert: StonksnitchSyncStale
+        expr: time() - stonksnitch_sync_last_success_timestamp_seconds > 26 * 3600
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: 'No successful sync of {{ $labels.connection }} for over 26 hours'
+
+      - alert: StonksnitchSchedulerStuck
+        expr: time() - stonksnitch_scheduler_last_tick_timestamp_seconds > 300
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'The stonksnitch scheduler stopped looking for due connections'
+          description: 'Restart the service; if it happens again the log of the last sync shows where it hangs.'
+
+      - alert: StonksnitchDown
+        expr: absent(stonksnitch_build_info)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'stonksnitch is not being scraped'
