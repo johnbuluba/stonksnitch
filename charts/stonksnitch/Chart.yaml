@@ -18,3 +18,12 @@ keywords:
 maintainers:
   - name: johnbuluba
     url: https://github.com/johnbuluba
+annotations:
+  artifacthub.io/license: MIT
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://johnbuluba.github.io/stonksnitch/
+    - name: Kubernetes install guide
+      url: https://johnbuluba.github.io/stonksnitch/install/kubernetes/
+    - name: support
+      url: https://github.com/johnbuluba/stonksnitch/issues

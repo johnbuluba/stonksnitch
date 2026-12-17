@@ -1,0 +1,4 @@
+# Tells Artifact Hub that the chart at oci://ghcr.io/johnbuluba/charts/stonksnitch
+# is published by the owner of this repository ("verified publisher"). The
+# release workflow pushes this file to the registry under the tag artifacthub.io.
+repositoryID: 2535b0e2-de59-453e-94fc-1e62e2e90d87

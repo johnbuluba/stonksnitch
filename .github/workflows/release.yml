@@ -158,3 +158,20 @@ jobs:
         env:
           DIGEST: ${{ steps.chart.outputs.digest }}
         run: cosign sign --yes "${CHART_REPO#oci://}/stonksnitch@${DIGEST}"
+
+      # Artifact Hub reads who publishes the chart from a small file kept in
+      # the registry beside it, under the tag artifacthub.io.
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        if: env.PUBLIC == 'true'
+        with:
+          # renovate: datasource=github-releases depName=oras-project/oras
+          version: 1.5.0
+      - name: Publish the Artifact Hub repository metadata
+        if: env.PUBLIC == 'true'
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+          cd charts
+          oras push "${CHART_REPO#oci://}/stonksnitch:artifacthub.io" \
+            --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
+            artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
