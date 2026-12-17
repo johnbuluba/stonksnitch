@@ -1,0 +1,42 @@
+# stonksnitch example configuration.
+#
+# Everything here can also be set from the environment with the prefix
+# STONKSNITCH_ and a double underscore between levels, for example
+#   STONKSNITCH_DATABASE__URL=postgres://user:password@host:5432/stonksnitch
+#   STONKSNITCH_API__READ_TOKEN=...      (read access to the API)
+#   STONKSNITCH_API__ADMIN_TOKEN=...     (trigger syncs, read raw documents)
+#   STONKSNITCH_LOG__LEVEL=debug
+# Keep the database URL and the tokens in the environment, not in this file.
+
+listen: ":8080"
+base_currency: EUR
+log:
+  level: info      # debug, info, warn, error
+  format: json     # json, text
+
+# One entry per login at a broker. `secrets` maps a secret's name to the
+# NAME of the environment variable that holds it. A connection whose
+# variable is unset (or still REPLACE_ME) shows as "not configured" and the
+# others keep running.
+connections:
+  - name: ibkr-main
+    kind: ibkr
+    interval: 6h
+    settings:
+      query_id: "123456"
+      # opened_on: "2021-03-01"      # read the whole history on the first sync
+      # key_expires_on: "2027-12-01" # warns 14 days before the token expires
+    secrets:
+      token: IBKR_FLEX_TOKEN
+
+  - name: freedom24
+    kind: freedom24
+    secrets:
+      public_key: FREEDOM24_PUBLIC_KEY
+      private_key: FREEDOM24_PRIVATE_KEY
+
+  - name: etoro
+    kind: etoro
+    secrets:
+      api_key: ETORO_API_KEY
+      user_key: ETORO_USER_KEY

@@ -1,0 +1,157 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const dbEnv = "STONKSNITCH_DATABASE__URL=postgres://u:pw1234@h/db"
+
+const oneConn = `
+connections:
+  - name: ibkr-main
+    kind: ibkr
+    settings: {query_id: "123456"}
+    secrets: {token: IBKR_FLEX_TOKEN}
+`
+
+func load(t *testing.T, yaml string, env ...string) (*Config, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return Load(Options{File: path, Environ: func() []string { return env }})
+}
+
+func mustLoad(t *testing.T, yaml string, env ...string) *Config {
+	t.Helper()
+	cfg, err := load(t, yaml, env...)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return cfg
+}
+
+func TestLoadDefaults(t *testing.T) {
+	cfg := mustLoad(t, oneConn, dbEnv, "IBKR_FLEX_TOKEN=abc")
+	if cfg.Listen != ":8080" || cfg.BaseCurrency != "EUR" {
+		t.Errorf("listen %q currency %q", cfg.Listen, cfg.BaseCurrency)
+	}
+	if cfg.Log != (LogConfig{Level: "info", Format: "json"}) {
+		t.Errorf("log %+v", cfg.Log)
+	}
+	if got := cfg.Connections[0].Interval; got != 6*time.Hour {
+		t.Errorf("interval %v", got)
+	}
+	if cfg.Database.ConnectWait != time.Minute {
+		t.Errorf("connect wait %v", cfg.Database.ConnectWait)
+	}
+}
+
+func TestEnvOverridesFile(t *testing.T) {
+	cfg := mustLoad(t, "log: {level: info}\n"+oneConn, dbEnv, "STONKSNITCH_LOG__LEVEL=debug")
+	if cfg.Log.Level != "debug" {
+		t.Errorf("level %q", cfg.Log.Level)
+	}
+}
+
+func TestLoadResolvesSecrets(t *testing.T) {
+	cfg := mustLoad(t, oneConn, dbEnv, "IBKR_FLEX_TOKEN=abc")
+	c := cfg.Connections[0]
+	if c.Secrets["token"] != "abc" || c.Problem != "" {
+		t.Errorf("secrets %v problem %q", c.Secrets, c.Problem)
+	}
+}
+
+func TestUnsetSecretMarksConnection(t *testing.T) {
+	two := oneConn + `
+  - name: other
+    kind: etoro
+    secrets: {api_key: OTHER_KEY}
+`
+	cases := []struct {
+		name, env, want string
+	}{
+		{"unset", "", "secret token: environment variable IBKR_FLEX_TOKEN is not set"},
+		{"empty", "IBKR_FLEX_TOKEN=", "secret token: environment variable IBKR_FLEX_TOKEN is not set"},
+		{"placeholder", "IBKR_FLEX_TOKEN=REPLACE_ME", "secret token: environment variable IBKR_FLEX_TOKEN still has the placeholder value"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := []string{dbEnv, "OTHER_KEY=okvalue"}
+			if tc.env != "" {
+				env = append(env, tc.env)
+			}
+			cfg := mustLoad(t, two, env...)
+			if got := cfg.Connections[0].Problem; got != tc.want {
+				t.Errorf("problem %q, want %q", got, tc.want)
+			}
+			if got := cfg.Connections[1].Problem; got != "" {
+				t.Errorf("second connection problem %q", got)
+			}
+		})
+	}
+}
+
+func TestStructuralErrorsAreFatal(t *testing.T) {
+	conn := func(name, extra string) string {
+		return "connections:\n  - name: " + name + "\n    kind: ibkr\n" + extra
+	}
+	cases := []struct {
+		name, yaml string
+		env        []string
+		want       string
+	}{
+		{"duplicate name", conn("a", "") + "  - name: a\n    kind: etoro\n", []string{dbEnv}, "a"},
+		{"bad name", conn("Bad_Name", ""), []string{dbEnv}, "Bad_Name"},
+		{"short interval", conn("a", "    interval: 5m\n"), []string{dbEnv}, "interval"},
+		{"no database url", conn("a", ""), nil, "database.url"},
+		{"bad level", "log: {level: loud}\n" + conn("a", ""), []string{dbEnv}, "log.level"},
+		{"bad format", "log: {format: xml}\n" + conn("a", ""), []string{dbEnv}, "log.format"},
+		{"unknown key", "listn: \":1\"\n" + conn("a", ""), []string{dbEnv}, "listn"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := load(t, tc.yaml, tc.env...)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %q does not name %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSecretValues(t *testing.T) {
+	cfg := mustLoad(t, oneConn, dbEnv, "IBKR_FLEX_TOKEN=abcdef",
+		"STONKSNITCH_API__READ_TOKEN=readtok", "STONKSNITCH_API__ADMIN_TOKEN=admintok")
+	got := map[string]bool{}
+	for _, v := range cfg.SecretValues() {
+		if v == "" {
+			t.Error("empty secret value")
+		}
+		got[v] = true
+	}
+	for _, want := range []string{"abcdef", "readtok", "admintok", "pw1234"} {
+		if !got[want] {
+			t.Errorf("missing %q in %v", want, got)
+		}
+	}
+}
+
+func TestRedacted(t *testing.T) {
+	cfg := mustLoad(t, oneConn, dbEnv, "IBKR_FLEX_TOKEN=abcdef",
+		"STONKSNITCH_API__READ_TOKEN=readtok", "STONKSNITCH_API__ADMIN_TOKEN=admintok")
+	out := fmt.Sprintf("%+v", cfg.Redacted())
+	for _, v := range cfg.SecretValues() {
+		if strings.Contains(out, v) {
+			t.Errorf("redacted config contains %q: %s", v, out)
+		}
+	}
+}
