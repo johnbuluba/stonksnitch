@@ -1,0 +1,15 @@
+<FlexQueryResponse queryName="stonksnitch" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U0000000" fromDate="20261203" toDate="20261216" period="" whenGenerated="20261217;060000">
+      <Trades>
+        <Trade accountId="U0000000" currency="USD" assetCategory="STK" symbol="ACME" description="ACME CORP" isin="US0000000001" tradeID="100000001" transactionID="200000001" dateTime="20261210;093000" quantity="10" tradePrice="12.5" proceeds="-125" ibCommission="-1" ibCommissionCurrency="USD" buySell="BUY" levelOfDetail="EXECUTION"/>
+      </Trades>
+      <CashTransactions>
+        <CashTransaction accountId="U0000000" currency="USD" symbol="ACME" isin="US0000000001" description="ACME CASH DIVIDEND USD 0.10 PER SHARE" dateTime="20261211;202000" amount="1" type="Dividends" transactionID="200000002"/>
+      </CashTransactions>
+      <OpenPositions>
+        <OpenPosition accountId="U0000000" currency="USD" assetCategory="STK" symbol="ACME" isin="US0000000001" position="10" markPrice="13" positionValue="130" costBasisPrice="12.6" fifoPnlUnrealized="4" reportDate="20261216"/>
+      </OpenPositions>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>

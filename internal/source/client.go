@@ -100,6 +100,13 @@ func NewClient(kind, baseURL string, allow []Rule, redact *logging.Redactor, hc 
 	return &Client{kind: kind, base: base, allow: allow, redact: redact, hc: hc, sleep: sleepContext}, nil
 }
 
+// SetSleep replaces how the client waits between retries; sources pass
+// their own wait function so that tests do not sleep.
+func (c *Client) SetSleep(fn func(context.Context, time.Duration) error) { c.sleep = fn }
+
+// Sleep waits for d or until ctx ends.
+func Sleep(ctx context.Context, d time.Duration) error { return sleepContext(ctx, d) }
+
 func sleepContext(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()
