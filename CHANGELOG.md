@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.0](https://github.com/johnbuluba/stonksnitch/compare/v0.10.0...v0.11.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* the fields and CSV columns ending in _eur now end in _base (amount_base, total_base, ...), and the view column portfolio_daily.total_eur is total_base. Answers name the currency in X-Stonksnitch-Base-Currency.
+
+### Features
+
+* value everything in a configurable base currency ([e254abd](https://github.com/johnbuluba/stonksnitch/commit/e254abd390042a5a35d8eea811ee631f5476c552))
+
 ## [0.10.0](https://github.com/johnbuluba/stonksnitch/compare/v0.9.0...v0.10.0) (2026-12-17)
 
 
