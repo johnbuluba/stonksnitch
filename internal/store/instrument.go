@@ -57,7 +57,12 @@ func sameFamily(a, b string) bool {
 // does not depend on the order they arrive in: a description that ties two
 // existing instruments together joins them. Where one side does not name
 // its country the ticker alone decides, but only when exactly one
-// instrument fits; that is a guess and is recorded as one.
+// instrument fits and nothing it is already known by under that ticker
+// says otherwise; that is a guess and is recorded as one.
+//
+// Two things do depend on what was seen first: such a guess, and a
+// description without an ISIN whose ticker and market fit two instruments
+// with different ISINs. A pinned ISIN settles either.
 type instrumentResolver struct {
 	tx         bun.Tx
 	connection string
@@ -101,8 +106,12 @@ func (r *instrumentResolver) find(ctx context.Context, ref model.InstrumentRef) 
 		ISIN         string `bun:"isin"`
 		Ticker       string `bun:"ticker"`
 		Market       string `bun:"market"`
+		Rule         string `bun:"rule"`
+		Whole        string `bun:"whole"` // the ISIN of the instrument
 	}
-	if err := r.tx.NewRaw(`SELECT instrument_id, isin, ticker, market FROM instrument_aliases WHERE connection = ? AND broker_key = ?`,
+	if err := r.tx.NewRaw(`
+		SELECT a.instrument_id, a.isin, a.ticker, a.market, a.rule, i.isin AS whole
+		FROM instrument_aliases a JOIN instruments i ON i.id = a.instrument_id WHERE a.connection = ? AND a.broker_key = ?`,
 		r.connection, ref.Key).Scan(ctx, &known); err != nil {
 		return 0, err
 	}
@@ -112,7 +121,15 @@ func (r *instrumentResolver) find(ctx context.Context, ref model.InstrumentRef) 
 
 	// Instruments this description could be: isins maps each to its ISIN.
 	isins := map[int64]string{}
-	byISIN, exact, loose := map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
+	byISIN, exact, loose, differs := map[int64]bool{}, map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
+	// What the broker calls by one id is one instrument: where this
+	// description stood until now is where it stays, with what was
+	// recorded for it, unless that instrument has another ISIN.
+	var was int64
+	if len(known) == 1 && (ref.ISIN == "" || known[0].Whole == "" || known[0].Whole == ref.ISIN) {
+		was = known[0].InstrumentID
+		byISIN[was], isins[was] = true, known[0].Whole
+	}
 	if ref.ISIN != "" {
 		var ids []int64
 		if err := r.tx.NewRaw(`SELECT id FROM instruments WHERE isin = ?`, ref.ISIN).Scan(ctx, &ids); err != nil {
@@ -141,13 +158,17 @@ func (r *instrumentResolver) find(ctx context.Context, ref model.InstrumentRef) 
 			switch {
 			case ref.Market != "" && c.Market == ref.Market:
 				exact[c.InstrumentID], isins[c.InstrumentID] = true, c.ISIN
-			case sameFamily(ref.Kind, c.Kind) && marketsMayMatch(ref.Market, c.Market):
+			case !marketsMayMatch(ref.Market, c.Market):
+				// Known under this ticker in another country: an
+				// alias of it that names no country is no bridge.
+				differs[c.InstrumentID] = true
+			case sameFamily(ref.Kind, c.Kind):
 				loose[c.InstrumentID], isins[c.InstrumentID] = true, c.ISIN
 			}
 		}
 	}
 	for id := range loose {
-		if exact[id] || byISIN[id] {
+		if exact[id] || byISIN[id] || differs[id] {
 			delete(loose, id)
 		}
 	}
@@ -203,6 +224,9 @@ func (r *instrumentResolver) find(ctx context.Context, ref model.InstrumentRef) 
 		}
 		if len(loose) > 0 {
 			rule = ruleTicker
+		}
+		if len(found) == 1 && target == was {
+			rule = known[0].Rule // nothing new was tied
 		}
 	}
 	if target == 0 {

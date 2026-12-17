@@ -90,10 +90,13 @@ func (r *Runner) pin(connection string, ref *model.InstrumentRef) {
 	if ref.ISIN != "" || ref.Ticker == "" {
 		return
 	}
-	for _, p := range r.pins {
-		if p.Connection == connection && p.Ticker == model.Ticker(ref.Ticker) && (p.Market == "" || p.Market == ref.Market) {
-			ref.ISIN, ref.Pinned = p.ISIN, true
-			return
+	// A pin for this market before one for any market.
+	for _, market := range []string{ref.Market, ""} {
+		for _, p := range r.pins {
+			if p.Connection == connection && p.Ticker == model.Ticker(ref.Ticker) && p.Market == market {
+				ref.ISIN, ref.Pinned = p.ISIN, true
+				return
+			}
 		}
 	}
 }

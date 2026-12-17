@@ -25,9 +25,10 @@ func hold(t *testing.T, s *Store, list ...described) {
 	t.Helper()
 	day := date(2026, 12, 17)
 	for _, d := range list {
-		p := pos("a", day, d.ref.Key, "100")
+		// An account each, so that no snapshot replaces another.
+		p := pos("acc-"+d.ref.Key, day, d.ref.Key, "100")
 		p.Currency, p.Instrument, p.Form = "EUR", d.ref, d.form
-		recs := model.Records{Snapshots: []model.AccountDate{{Account: "a", Date: day}}, Positions: []model.Position{p}}
+		recs := model.Records{Snapshots: []model.AccountDate{{Account: p.Account, Date: day}}, Positions: []model.Position{p}}
 		if err := s.ApplyRecords(ctx, d.conn, rawDoc(t, s, d.conn, d.conn+d.ref.Key), 1, recs); err != nil {
 			t.Fatal(err)
 		}
@@ -174,6 +175,40 @@ func TestInstrumentMatchedOnlyByTickerIsMarkedAsAGuess(t *testing.T) {
 		described{conn: "f24", ref: ref("WRLD.EU", "IE0000000002", "WRLD", model.MarketEurope, model.ETF)})
 	if got := groups(t, s); got != "etoro:2002 | etoro:2003 | f24:WRLD.EU" {
 		t.Errorf("with two candidates: %s", got)
+	}
+}
+
+func TestAGuessDoesNotBridgeTwoCountries(t *testing.T) {
+	s := testStore(t)
+	hold(t, s,
+		described{conn: "etoro", ref: ref("2002", "", "WRLD", "DE", model.ETF)},
+		described{conn: "f24", ref: ref("WRLD.EU", "IE0000000002", "WRLD", model.MarketEurope, model.ETF)},
+		described{conn: "etoro", ref: ref("2003", "", "WRLD", "GB", model.ETF)})
+	// The European venue was taken for the German listing; that does not
+	// make the London one the same.
+	if got := groups(t, s); got != "etoro:2002+f24:WRLD.EU | etoro:2003" {
+		t.Errorf("groups %s", got)
+	}
+}
+
+func TestDescriptionThatGainsAnISINKeepsItsInstrument(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 16)
+	// First a trade names the symbol, without an ISIN; then a position does, with one.
+	trade := model.Transaction{Account: "a", ExternalID: "t1", Time: day, Type: model.Buy, Symbol: "ACME.US", Currency: "USD",
+		Instrument: model.InstrumentRef{Key: "ACME.US", Ticker: "ACME", Market: "US", Kind: model.Stock}}
+	if err := s.ApplyRecords(ctx, "f24", rawDoc(t, s, "f24", "trades"), 1, model.Records{Transactions: []model.Transaction{trade}}); err != nil {
+		t.Fatal(err)
+	}
+	hold(t, s, described{conn: "f24", ref: ref("ACME.US", "US0000000001", "ACME", "US", model.Stock)})
+	if got := groups(t, s); got != "f24:ACME.US" {
+		t.Errorf("groups %s", got)
+	}
+	if n := count(t, s, "transactions x JOIN instruments i ON i.id = x.instrument_id", "i.isin = 'US0000000001'"); n != 1 {
+		t.Error("the earlier trade was left on an instrument of its own")
+	}
+	if n := count(t, s, "instrument_aliases", "rule = 'new' AND isin = 'US0000000001'"); n != 1 {
+		t.Error("the description did not keep its rule or take the ISIN")
 	}
 }
 

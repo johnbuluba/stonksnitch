@@ -281,6 +281,7 @@ func TestPinsGiveAnISINWhereTheBrokerGivesNone(t *testing.T) {
 	db := newDB(raw("e", "held"))
 	r := runner(db)
 	r.SetPins([]Pin{
+		{Connection: "c", Ticker: "ACME", ISIN: "XX0000000000"}, // any market: the one below is more exact
 		{Connection: "c", Ticker: "acme", Market: "US", ISIN: "US0000000001"},
 		{Connection: "other", Ticker: "ACME", Market: "DE", ISIN: "DE0000000009"},
 		{Connection: "c", Ticker: "WRLD", ISIN: "IE0000000008"},
@@ -293,7 +294,7 @@ func TestPinsGiveAnISINWhereTheBrokerGivesNone(t *testing.T) {
 	if us.ISIN != "US0000000001" || !us.Pinned || recs.Transactions[0].Instrument != us {
 		t.Errorf("the pinned share: %+v, its trade %+v", us, recs.Transactions[0].Instrument)
 	}
-	if de.ISIN != "" || de.Pinned {
+	if de.ISIN != "XX0000000000" {
 		t.Errorf("another market or another connection's pin was used: %+v", de)
 	}
 	if wrld.ISIN != "IE0000000002" || wrld.Pinned {

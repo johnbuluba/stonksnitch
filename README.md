@@ -188,6 +188,10 @@ kind), and stonksnitch decides which descriptions are the same instrument:
   shares and funds. That is a guess: the holding says `matched_by: ticker`
   and the page marks it.
 
+The first two rules give the same result whatever order the brokers are
+read in. The guess does not, and neither does the rare ticker that two
+ISINs share in one country; pin an ISIN (below) to settle such a case.
+
 A CFD is held on the same instrument as the share and shown as its own row
 (`form: contract`). The tables `instruments` and `instrument_aliases` show
 what was matched to what, and by which rule.
@@ -198,7 +202,7 @@ Where a broker gives no ISIN and the guess is wrong or missing, say it:
 instruments:
   - connection: etoro        # the connection that uses this ticker
     ticker: WRLD             # as that broker spells it, without the exchange suffix
-    market: DE               # optional: only this listing
+    market: DE               # optional: only this listing (wins over an entry without one)
     isin: IE00B4L5Y983
 ```
 
