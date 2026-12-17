@@ -31,6 +31,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
+      - name: The API description is valid OpenAPI
+        run: go run github.com/getkin/kin-openapi/cmd/validate@v0.154.0 api/openapi.yaml
       - name: Generated code is what the API description generates
         run: |
           go generate ./...

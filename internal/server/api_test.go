@@ -48,13 +48,21 @@ func TestRoutesAskForWhatTheDescriptionSays(t *testing.T) {
 				t.Errorf("%s is described but has no access level", pattern)
 				continue
 			}
-			if len(op.Security) != 1 || len(op.Security[0]["bearer"]) != 1 {
-				t.Errorf("%s must ask for exactly one bearer scope, has %v", pattern, op.Security)
-				continue
+			// The admin token may do everything; the read token only
+			// what is described as open to it.
+			var schemes []string
+			for _, alternative := range op.Security {
+				for scheme, scopes := range alternative {
+					schemes = append(schemes, scheme)
+					if len(alternative) != 1 || len(scopes) != 0 {
+						t.Errorf("%s: each alternative must be one token without scopes, has %v", pattern, alternative)
+					}
+				}
 			}
-			want := map[access]string{read: "read", admin: "admin"}[rt.level]
-			if got := op.Security[0]["bearer"][0]; got != want {
-				t.Errorf("%s: described as %q, served as %q", pattern, got, want)
+			sort.Strings(schemes)
+			want := map[access]string{read: "adminToken readToken", admin: "adminToken"}[rt.level]
+			if got := strings.Join(schemes, " "); got != want {
+				t.Errorf("%s: described as open to %q, served as open to %q", pattern, got, want)
 			}
 			if isData := len(op.Tags) == 1 && op.Tags[0] == "data"; isData != rt.data {
 				t.Errorf("%s: tagged data %v, served as data %v", pattern, isData, rt.data)

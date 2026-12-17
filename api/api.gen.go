@@ -535,8 +535,10 @@ type GetTransactionsParams struct {
 	// From first day
 	From *From `form:"from,omitempty" json:"from,omitempty"`
 
-	// To last day
-	To    *To    `form:"to,omitempty" json:"to,omitempty"`
+	// To last day, inclusive
+	To *To `form:"to,omitempty" json:"to,omitempty"`
+
+	// Limit at most 10000, which is also what is given when it is left out or larger
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Format json unless given
@@ -548,7 +550,7 @@ type GetValueHistoryParams struct {
 	// From first day
 	From *From `form:"from,omitempty" json:"from,omitempty"`
 
-	// To last day
+	// To last day, inclusive
 	To *To `form:"to,omitempty" json:"to,omitempty"`
 
 	// Format json unless given

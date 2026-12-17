@@ -13,20 +13,20 @@ info:
     A null amount means "not known", never zero. Fields ending in `_base`
     are in the base currency named in the `X-Stonksnitch-Base-Currency`
     header. Every data route also answers `?format=csv`.
-  license: {name: AGPL-3.0-or-later}
+  license: {name: MIT}
 servers:
   - url: /
 tags:
-  - {name: data, description: The normalised data. Needs the read token.}
+  - {name: data, description: 'The normalised data. Needs the read token, or the admin token.'}
   - {name: service, description: The state of the service and its connections.}
-  - {name: admin, description: Raw broker answers, uploads and manual syncs. Needs the admin token.}
+  - {name: admin, description: 'Raw broker answers, uploads and manual syncs. Needs the admin token.'}
 paths:
   /api/v1/overview:
     get:
       operationId: getOverview
       tags: [data]
       summary: One row per account - positions, cash and total in the base currency, and the broker's own total
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/date'}
         - {$ref: '#/components/parameters/format'}
@@ -49,7 +49,7 @@ paths:
       operationId: getPositions
       tags: [data]
       summary: Every position on each account's latest snapshot day
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/date'}
         - {$ref: '#/components/parameters/format'}
@@ -72,7 +72,7 @@ paths:
       operationId: getCash
       tags: [data]
       summary: Cash balances in their own currency; by=currency adds them up per currency over all brokers
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/date'}
         - {$ref: '#/components/parameters/cashBy'}
@@ -96,7 +96,7 @@ paths:
       operationId: getValueHistory
       tags: [data]
       summary: What each account was worth per day; the last year unless a range is given
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/from'}
         - {$ref: '#/components/parameters/to'}
@@ -120,7 +120,7 @@ paths:
       operationId: getTransactions
       tags: [data]
       summary: Movements, newest first; at most 10000 in one answer
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/connectionFilter'}
         - {$ref: '#/components/parameters/from'}
@@ -146,7 +146,7 @@ paths:
       operationId: getHoldings
       tags: [data]
       summary: Each instrument once, over all brokers, largest first
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/format'}
       responses:
@@ -168,7 +168,7 @@ paths:
       operationId: getAllocation
       tags: [data]
       summary: Everything held, split by asset class, broker or currency
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/allocationBy'}
         - {$ref: '#/components/parameters/format'}
@@ -191,7 +191,7 @@ paths:
       operationId: getChanges
       tags: [data]
       summary: How the total and each account moved over 1, 7 and 30 days
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/format'}
       responses:
@@ -213,7 +213,7 @@ paths:
       operationId: getMovers
       tags: [data]
       summary: How each holding moved over 1, 7 or 30 days, largest gain first
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/days'}
         - {$ref: '#/components/parameters/format'}
@@ -236,7 +236,7 @@ paths:
       operationId: getConnections
       tags: [service]
       summary: Every connection - state, last and next sync, failures, key expiry
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       responses:
         "200":
           description: The connections.
@@ -250,7 +250,7 @@ paths:
       operationId: getHealth
       tags: [service]
       summary: ok or degraded, with the list of what needs you
-      security: [{bearer: [read]}]
+      security: [{readToken: []}, {adminToken: []}]
       responses:
         "200":
           description: The state.
@@ -264,7 +264,7 @@ paths:
       operationId: startSync
       tags: [admin]
       summary: Start a sync now - of one connection, or of every usable one
-      security: [{bearer: [admin]}]
+      security: [{adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/connectionFilter'}
       responses:
@@ -282,7 +282,7 @@ paths:
       operationId: uploadStatement
       tags: [admin]
       summary: Store a file downloaded from the broker (an account statement), sent as the body
-      security: [{bearer: [admin]}]
+      security: [{adminToken: []}]
       parameters:
         - {name: name, in: path, required: true, schema: {type: string}, description: name of the connection}
         - {name: filename, in: query, schema: {type: string}, description: kept for your own reference only}
@@ -313,7 +313,7 @@ paths:
       operationId: listRaw
       tags: [admin]
       summary: The stored broker answers, newest first, without their content
-      security: [{bearer: [admin]}]
+      security: [{adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/connectionFilter'}
         - {name: endpoint, in: query, schema: {type: string}}
@@ -332,7 +332,7 @@ paths:
       operationId: getRaw
       tags: [admin]
       summary: One stored broker answer, byte for byte
-      security: [{bearer: [admin]}]
+      security: [{adminToken: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
       responses:
@@ -351,10 +351,14 @@ paths:
         "500": {$ref: '#/components/responses/Internal'}
 components:
   securitySchemes:
-    bearer:
+    readToken:
       type: http
       scheme: bearer
-      description: The read token (api.read_token) or the admin token (api.admin_token). The admin token may do everything the read token may.
+      description: The read token (api.read_token in the config). It reads the data and the state of the service.
+    adminToken:
+      type: http
+      scheme: bearer
+      description: The admin token (api.admin_token in the config). It may do everything, including what the read token may.
   headers:
     BaseCurrency:
       description: Code of the currency the `_base` figures are in.
@@ -366,8 +370,8 @@ components:
     format: {name: format, in: query, schema: {$ref: '#/components/schemas/Format'}, description: json unless given}
     date: {name: date, in: query, schema: {type: string, format: date}, description: the latest snapshot on or before this day; today unless given}
     from: {name: from, in: query, schema: {type: string, format: date}, description: first day}
-    to: {name: to, in: query, schema: {type: string, format: date}, description: last day, inclusive}
-    limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 10000}}
+    to: {name: to, in: query, schema: {type: string, format: date}, description: 'last day, inclusive'}
+    limit: {name: limit, in: query, schema: {type: integer, minimum: 1}, description: 'at most 10000, which is also what is given when it is left out or larger'}
     days: {name: days, in: query, schema: {type: integer}, description: '1, 7 or 30; 1 unless given'}
     connectionFilter: {name: connection, in: query, schema: {type: string}, description: name of one connection}
     cashBy: {name: by, in: query, schema: {type: string}, description: 'currency, to add the balances up per currency'}

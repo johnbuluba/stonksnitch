@@ -16,8 +16,9 @@ tasks:
     silent: true
 
   check:
-    desc: Everything CI checks - generated code, formatting, lint, tests
+    desc: What CI checks - the API description, generated code, formatting, lint, tests (golangci-lint and govulncheck only when installed)
     cmds:
+      - task: spec
       - task: generate:check
       - task: lint
       - task: test
@@ -34,6 +35,11 @@ tasks:
     cmds:
       - go generate ./...
       - git diff --exit-code -- api/
+
+  spec:
+    desc: Check that api/openapi.yaml is valid OpenAPI
+    cmds:
+      - go run github.com/getkin/kin-openapi/cmd/validate@v0.154.0 api/openapi.yaml
 
   fmt:
     desc: Format the code
