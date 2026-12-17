@@ -1,0 +1,62 @@
+---
+title: stonksnitch
+description: A read-only, self-hosted gateway to your broker accounts.
+template: splash
+hero:
+  tagline: It tells on all your brokers. One self-hosted, read-only service that collects what Interactive Brokers, Freedom24 and eToro report and shows it in one place.
+  actions:
+    - text: Quick start
+      link: /stonksnitch/start/quick-start/
+      icon: right-arrow
+    - text: Set up a broker
+      link: /stonksnitch/brokers/
+      variant: minimal
+    - text: View on GitHub
+      link: https://github.com/johnbuluba/stonksnitch
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+<CardGrid>
+	<Card title="One overview" icon="list-format">
+		Positions, cash, account totals with their history, and transactions from every
+		broker, valued in one base currency of your choice.
+	</Card>
+	<Card title="Read-only by construction" icon="approve-check">
+		Every request to a broker passes one client that refuses anything not on a short
+		list of reading endpoints. Nothing can place an order or move money.
+	</Card>
+	<Card title="The broker's own figures" icon="seti:json">
+		Values come from the brokers, not from a price feed, and are checked against each
+		broker's own account total.
+	</Card>
+	<Card title="Yours to read" icon="open-book">
+		A status page, a JSON and CSV API with an OpenAPI description, a database view
+		for Grafana, and Prometheus metrics with ready-made alerts.
+	</Card>
+</CardGrid>
+
+## Supported brokers
+
+| Broker | How it connects | What it reads |
+|---|---|---|
+| [Interactive Brokers](/stonksnitch/brokers/interactive-brokers/) | Flex Web Service | trades, cash, positions, corporate actions |
+| [Freedom24](/stonksnitch/brokers/freedom24/) | Tradernet API with a signed key pair | positions and cash, trades, cash flows, monthly broker report |
+| [eToro](/stonksnitch/brokers/etoro/) | public API with a read-only key, plus the account statement | portfolio (including CFDs and copies), balances, trade history, dividends and fees |
+
+## Where to go
+
+<CardGrid>
+	<LinkCard title="Quick start" description="From nothing to a running service with Docker Compose." href="/stonksnitch/start/quick-start/" />
+	<LinkCard title="Configuration" description="How settings and secrets work, and every setting there is." href="/stonksnitch/configuration/overview/" />
+	<LinkCard title="Brokers" description="Step by step: get a read-only key and connect each broker." href="/stonksnitch/brokers/" />
+	<LinkCard title="API reference" description="Every route, generated from the same file the server is." href="/stonksnitch/reference/api/" />
+</CardGrid>
+
+:::caution[Not advice]
+stonksnitch is not affiliated with any broker. It shows what the brokers report and can
+be wrong: it is not financial, investment or tax advice, and no substitute for your
+brokers' own statements.
+:::

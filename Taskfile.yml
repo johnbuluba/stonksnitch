@@ -97,3 +97,17 @@ tasks:
     dir: charts/stonksnitch
     cmds:
       - for f in ci/*.yaml; do helm lint . -f "$f" --strict && helm template t . -f "$f" >/dev/null || exit 1; done
+
+  docs:
+    desc: Serve the documentation site locally with live reload (needs Node)
+    dir: docs
+    cmds:
+      - npm ci --no-fund --no-audit
+      - npm run dev
+
+  docs:build:
+    desc: Build the documentation site into docs/dist and check its links
+    dir: docs
+    cmds:
+      - npm ci --no-fund --no-audit
+      - npm run build

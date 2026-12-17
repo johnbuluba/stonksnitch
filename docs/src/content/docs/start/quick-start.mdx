@@ -1,0 +1,142 @@
+---
+title: Quick start
+description: Run stonksnitch with Docker Compose and connect your first broker.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+This gets the service running on your machine with Docker Compose, with its own
+PostgreSQL, in about five minutes. You can start **before you have any broker key**: a
+broker without a key simply shows as "not configured".
+
+<Steps>
+
+1. **Create a folder with three files.**
+
+   `compose.yaml`:
+
+   ```yaml
+   services:
+     db:
+       image: postgres:17
+       environment:
+         POSTGRES_USER: stonksnitch
+         POSTGRES_PASSWORD: stonksnitch
+         POSTGRES_DB: stonksnitch
+       volumes:
+         - db:/var/lib/postgresql/data
+
+     stonksnitch:
+       image: ghcr.io/johnbuluba/stonksnitch:latest
+       command: serve
+       depends_on:
+         - db
+       ports:
+         - "127.0.0.1:8080:8080"
+       env_file: .env
+       environment:
+         STONKSNITCH_CONFIG: /config/config.yaml
+         STONKSNITCH_DATABASE__URL: postgres://stonksnitch:stonksnitch@db:5432/stonksnitch?sslmode=disable
+       volumes:
+         - ./config.yaml:/config/config.yaml:ro
+
+   volumes:
+     db:
+   ```
+
+   `config.yaml`, with the brokers you plan to use (remove the others):
+
+   ```yaml
+   base_currency: EUR
+
+   connections:
+     - name: ibkr
+       kind: ibkr
+       settings:
+         query_id: "123456"
+       secrets:
+         token: IBKR_FLEX_TOKEN
+
+     - name: freedom24
+       kind: freedom24
+       secrets:
+         public_key: FREEDOM24_PUBLIC_KEY
+         private_key: FREEDOM24_PRIVATE_KEY
+
+     - name: etoro
+       kind: etoro
+       secrets:
+         api_key: ETORO_API_KEY
+         user_key: ETORO_USER_KEY
+   ```
+
+   `.env`, which holds everything secret. Choose two long random strings for the
+   tokens (`openssl rand -hex 32` makes one):
+
+   ```sh
+   STONKSNITCH_API__READ_TOKEN=choose-a-long-random-string
+   STONKSNITCH_API__ADMIN_TOKEN=choose-another-one
+
+   IBKR_FLEX_TOKEN=REPLACE_ME
+   FREEDOM24_PUBLIC_KEY=REPLACE_ME
+   FREEDOM24_PRIVATE_KEY=REPLACE_ME
+   ETORO_API_KEY=REPLACE_ME
+   ETORO_USER_KEY=REPLACE_ME
+   ```
+
+2. **Start it.**
+
+   ```sh
+   docker compose up -d
+   ```
+
+   The service waits for the database and creates its tables itself.
+
+3. **Open the status page** at `http://localhost:8080/`.
+
+   Every broker is listed as **not configured**, because its key is still
+   `REPLACE_ME`. That is the expected state.
+
+4. **Connect a broker.** Follow the page for your broker to get a read-only key:
+
+   - [Interactive Brokers](/stonksnitch/brokers/interactive-brokers/)
+   - [Freedom24](/stonksnitch/brokers/freedom24/)
+   - [eToro](/stonksnitch/brokers/etoro/)
+
+   Put the key into `.env` in place of `REPLACE_ME`, then apply it:
+
+   ```sh
+   docker compose up -d
+   ```
+
+   The first sync starts right away. When it is done the status page shows the
+   connection as **ok**, with the time of the last sync.
+
+5. **Log in to see the figures.** The status page shows sync state to anyone, and
+   account values only after you log in on the page with the **read token** from
+   `.env`.
+
+</Steps>
+
+<Aside type="caution">
+The compose file publishes the port on `127.0.0.1` only. If you make the service
+reachable from other machines, keep it behind a VPN or an authenticating proxy. See
+[Security](/stonksnitch/operations/security/).
+</Aside>
+
+## Check your setup
+
+This prints the configuration the service actually uses, with secrets masked, and the
+state of each connection:
+
+```sh
+docker compose exec stonksnitch /ko-app/stonksnitch config check
+```
+
+## Next steps
+
+- [How to read the figures](/stonksnitch/start/figures/) on the page and in the API.
+- [Configuration](/stonksnitch/configuration/overview/): every setting explained.
+- [The API](/stonksnitch/using/api/) and [CSV](/stonksnitch/using/csv/) for your own
+  scripts and spreadsheets.
+- Running on a cluster? See [Kubernetes](/stonksnitch/install/kubernetes/).

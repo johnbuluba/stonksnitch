@@ -1,0 +1,135 @@
+---
+title: eToro
+description: Connect an eToro account with a read-only API key, and add its account statement.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+eToro is connected in two parts:
+
+1. An **API key** with Read permission, for what you hold now: positions (including
+   CFDs and copies), balances and the last year of trades.
+2. The **account statement**, a file you download from eToro and hand over, for what
+   the API does not have: dividends, deposits, withdrawals, fees and older trades.
+
+The first part is enough to see your portfolio. Add the second when you want complete
+transactions.
+
+## Create the API key
+
+<Steps>
+
+1. In eToro, open **Settings → Trading → API Key Management**.
+
+2. Choose **Create New Key**, with environment **Real** and permission **Read** only.
+
+3. Note the **public API key** and the generated **user key**.
+
+</Steps>
+
+## Configure the connection
+
+In `config.yaml`:
+
+```yaml
+connections:
+  - name: etoro
+    kind: etoro
+    secrets:
+      api_key: ETORO_API_KEY
+      user_key: ETORO_USER_KEY
+```
+
+In the environment (your `.env` file or Kubernetes Secret):
+
+```sh
+ETORO_API_KEY=your-public-api-key
+ETORO_USER_KEY=your-user-key
+```
+
+Restart stonksnitch. The first sync starts right away.
+
+## Settings
+
+| Setting | Required | Meaning |
+|---|---|---|
+| `key_expires_on` | no | if your key has an expiry date, note it here as `YYYY-MM-DD`; stonksnitch warns 14 days ahead |
+
+| Secret | Meaning |
+|---|---|
+| `api_key` | the public API key |
+| `user_key` | the generated user key |
+
+## The account statement
+
+eToro's API has no dividends, deposits, withdrawals or overnight fees, and its trade
+history goes back one year. The **account statement** has all of it since the account
+was opened.
+
+<Steps>
+
+1. On eToro's site, download the **Account statement** as **XLSX**. It is reached
+   from the portfolio's history. Any range of dates works; pick the widest.
+
+2. Upload it with the **admin token**. `etoro` in the address is the name of your
+   connection:
+
+   ```sh
+   curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" \
+     --data-binary @etoro-account-statement.xlsx \
+     "http://localhost:8080/api/v1/connections/etoro/statements?filename=statement-2026.xlsx"
+   ```
+
+   The answer is `201` for a new file, or `200` when exactly this file was already
+   stored (it is then read again).
+
+3. The file is read in the background. A moment later the transactions are there.
+
+</Steps>
+
+### What is taken from it
+
+- Deposits, withdrawals and their fee, transfers to and from eToro Money, dividends
+  (net, as paid), interest, overnight fees and refunds, the commission of a trade where
+  it was charged, stamp duty, adjustments and splits.
+- Every position opened and closed. A position closed in parts is a trade for each
+  part. Where the API reports the same trade, the API's row is kept.
+- The **ISIN** of what was traded, which the API never gives. From then on, eToro
+  holdings are matched with other brokers by ISIN.
+
+Rows that only explain another row (the conversion fee inside a deposit or a
+withdrawal) or that move no money are left out, and counted in the log.
+
+### Uploading again
+
+Overnight fees and dividends keep arriving, and only the statement has them. **Upload
+a fresh statement now and then** to bring them up to date.
+
+Statements may overlap and can be uploaded again: a row is recognised by what it says,
+so nothing is counted twice.
+
+### Limits
+
+- The file may be at most 32 MiB.
+- A file that cannot be read is refused with `400` and not stored.
+
+<Aside type="note" title="Privacy">
+The statement holds your name. It is stored with the other raw broker answers, which
+only the admin token can read.
+</Aside>
+
+## Good to know
+
+- **Copies** are listed position by position, marked with the trader they are copied
+  from, together with the money the copy holds uninvested.
+- **CFDs** have an equity and an exposure; see
+  [How to read the figures](/stonksnitch/start/figures/#positions-equity-and-exposure).
+- **For a closed position the API gives one total** of what the position was paid and
+  charged while it was open. That figure is left out, because the money moved on other
+  days; the statement has each payment on its own day.
+- **Reused symbols.** eToro has given some symbols to another share over the years.
+  Each ISIN is its own instrument, and an entry under
+  [`instruments`](/stonksnitch/configuration/instruments/#correcting-a-match) settles a
+  symbol that ends up with the wrong one.
+
+If the sync fails, see [When a sync fails](/stonksnitch/operations/troubleshooting/).

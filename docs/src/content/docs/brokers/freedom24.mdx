@@ -1,0 +1,76 @@
+---
+title: Freedom24
+description: Connect a Freedom24 account through the Tradernet API.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+stonksnitch reads Freedom24 through the Tradernet API, with an API key pair: a
+**public key** that identifies you and a **private key** that signs each request.
+
+<Aside type="caution" title="Freedom24 has no read-only keys">
+A Freedom24 API key is not limited to reading. The restriction is therefore inside
+stonksnitch: it sends only the four reading commands `getPositionJson`,
+`getTradesHistory`, `getUserCashFlows` and `getBrokerReport`, and its client refuses
+everything else before it is sent. The private key only signs requests and is never
+sent to anyone.
+</Aside>
+
+## Create the keys
+
+<Steps>
+
+1. In Freedom24, open your **profile settings → API keys**.
+
+2. Generate a key pair.
+
+3. Note the **public key** and the **private key**.
+
+</Steps>
+
+## Configure the connection
+
+In `config.yaml`:
+
+```yaml
+connections:
+  - name: freedom24
+    kind: freedom24
+    secrets:
+      public_key: FREEDOM24_PUBLIC_KEY
+      private_key: FREEDOM24_PRIVATE_KEY
+```
+
+In the environment (your `.env` file or Kubernetes Secret):
+
+```sh
+FREEDOM24_PUBLIC_KEY=your-public-key
+FREEDOM24_PRIVATE_KEY=your-private-key
+```
+
+Restart stonksnitch. The first sync starts right away.
+
+## Settings
+
+| Setting | Required | Meaning |
+|---|---|---|
+| `key_expires_on` | no | if your key has an expiry date, note it here as `YYYY-MM-DD`; stonksnitch warns 14 days ahead |
+
+| Secret | Meaning |
+|---|---|
+| `public_key` | the public API key |
+| `private_key` | the private API key |
+
+## Good to know
+
+- **What is read**: positions and cash, trades, cash flows and the monthly broker
+  report.
+- **Account totals are the sum of what was read.** Freedom24 publishes no daily total
+  of its own, so the history of the account's value starts with your first sync.
+- **Two kinds of cash rows are left out on purpose**: the commission of a trade (it is
+  already that trade's fee) and holds with their releases (no money moves).
+- **Tickers carry a suffix** such as `.US` or `.EU`. stonksnitch removes it and uses
+  it to tell the listing's country; see
+  [Instruments](/stonksnitch/configuration/instruments/) for how `.EU` is handled.
+
+If the sync fails, see [When a sync fails](/stonksnitch/operations/troubleshooting/).

@@ -24,12 +24,14 @@ only the latest release is supported.
 
 ## What the project promises
 
-See the [safety model](README.md#safety-model): requests are checked against
+See the [safety model](https://johnbuluba.github.io/stonksnitch/operations/security/): requests are checked against
 a short list of reading endpoints before they are sent, stored answers are
 never changed, and secrets come only from the environment. Keys you give it
-should themselves be read-only; the README says how to create them.
+should themselves be read-only; the [documentation](https://johnbuluba.github.io/stonksnitch/brokers/)
+says how to create them.
 
 ## Checking what you run
 
 Released images and charts are signed by the release workflow, without a
-stored key; [the README](README.md#checking-a-release) has the commands.
+stored key; the [documentation](https://johnbuluba.github.io/stonksnitch/operations/upgrading/#checking-a-release) has the
+commands.

@@ -1,4 +1,7 @@
-# How stonksnitch is put together
+---
+title: Architecture
+description: How stonksnitch is put together, for people who want to read or change the code.
+---
 
 ```
  brokers (sources)        stonksnitch (one service)            consumers
@@ -78,5 +81,5 @@ invented answers in the broker's real shape. Its `Normalise` describes each
 instrument as a `model.InstrumentRef`: the broker's decoration removed from
 the ticker, the listing's country worked out from whatever the broker
 gives, and nothing invented (no ISIN is better than a guessed one). Plus a blank import in
-`cmd/stonksnitch/commands.go` and a README section on getting a read-only
-key. The engine, storage, API and page need no change.
+`cmd/stonksnitch/commands.go` and a page under `docs/src/content/docs/brokers/`
+on getting a read-only key. The engine, storage, API and page need no change.

@@ -35,9 +35,18 @@ Without the variable the database tests are skipped; CI runs them, with
 - Database changes are new migration files in
   `internal/store/migrations`, never edits to old ones.
 
-[`docs/architecture.md`](docs/architecture.md) explains the parts and has a
-section on adding a broker. A broker module may only read: every request
+[Architecture](docs/src/content/docs/reference/architecture.md) explains the
+parts and has a section on adding a broker. A broker module may only read: every request
 goes through the client that refuses anything not on its list.
+
+## Documentation
+
+The user documentation is the site under `docs/` (Starlight, published to
+<https://johnbuluba.github.io/stonksnitch/>); pages are Markdown in
+`docs/src/content/docs/`. A change in behaviour, a setting or a broker's
+setup changes its page in the same pull request. `task docs` serves the site
+locally, `task docs:build` builds it and fails on a broken link. The API
+reference is generated from `api/openapi.yaml`.
 
 ## Pull requests
 

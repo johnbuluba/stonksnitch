@@ -1,0 +1,94 @@
+---
+title: How to read the figures
+description: What each number means, where it comes from and what is left out on purpose.
+---
+
+Everything stonksnitch shows comes from the brokers' own answers. This page explains
+the terms you meet on the status page, in the API and in the CSV files.
+
+## Base currency
+
+Figures whose name ends in `_base` are in your **base currency**: `EUR` unless you set
+[`base_currency`](/stonksnitch/configuration/base-currency/). Everything else is in the
+currency the broker reported.
+
+## Positions: equity and exposure
+
+A position is valued by the broker itself, so nothing depends on a price feed. A
+leveraged position (a CFD, for example) has two figures:
+
+| Figure | Meaning |
+|---|---|
+| **equity** | what the position adds to your account: the money put in plus the result so far |
+| **exposure** | the position's size in the market |
+
+For an ordinary share the two are the same. **Totals always add up equity, never
+exposure.**
+
+**Copies** (eToro): every copied position is listed and marked with the trader it is
+copied from, together with the money the copy holds uninvested.
+
+## Cash
+
+Cash is kept in the currency it is held in, per account, and can be added up per
+currency over all brokers. It is never shown only as a figure in the base currency.
+
+## Account totals and their history
+
+Each account has a total per day in the base currency. Where the broker publishes its
+own daily figure, that figure is used (Interactive Brokers and eToro go back a year);
+otherwise the total is the sum of the positions and cash that were read.
+
+## The check ("difference")
+
+For each account, positions plus cash are compared with the broker's own total. The
+difference is shown on the page, exported, and available as a metric. It is normally a
+few hundredths of a percent. A larger difference means something was read wrongly or
+is missing, and an [alert](/stonksnitch/operations/monitoring/) exists for it.
+
+## Holdings and allocation
+
+A **holding** is everything you own of one instrument, merged across brokers: the same
+share held at two brokers is one holding, whatever each broker calls it. How that
+matching works, and how to correct it, is under
+[Instruments](/stonksnitch/configuration/instruments/). A contract (CFD) on a share is
+shown as its own row next to the share.
+
+**Allocation** splits everything held, cash included, one way at a time: by kind of
+asset, by broker or by currency.
+
+## Movers and changes
+
+- **Movers**: how each holding moved over 1, 7 or 30 days, from the brokers' own
+  prices. Only positions held in the same quantity on both days are compared.
+- **Changes**: each account's latest value against one, seven and thirty days earlier.
+  A change is left empty when no figure is close enough to that day.
+
+## Transactions
+
+Trades, currency conversions, deposits, withdrawals, dividends, withholding tax and
+fees. A fee is always a positive cost.
+
+:::caution[Do not add transactions up across brokers]
+Each broker's own notion of an amount is kept. For Interactive Brokers and Freedom24
+the amount of a trade is the price paid or received **without** the commission (which
+is in `fee`). For eToro the amount of a closing trade is what came back, the result
+included.
+:::
+
+A row whose type is not known is kept as `OTHER` with the broker's own label, and
+counted in a metric, so nothing disappears silently.
+
+## Things that are deliberately so
+
+- **"Unpriced" is not zero.** A holding in a currency the European Central Bank
+  publishes no rate for has no base value. It is counted as unpriced, never as zero.
+- **An empty answer is not believed at once.** An account that suddenly reports
+  nothing at all keeps its last snapshot for two days: an empty answer is also what a
+  broker sends when its systems are down.
+- **Interactive Brokers is a day behind.** Its statements are complete up to the
+  previous day's close.
+- **Two kinds of Freedom24 cash rows are left out**: the commission of a trade (it is
+  already that trade's fee) and holds with their releases (no money moves).
+- **eToro needs its account statement** for dividends, deposits, withdrawals and
+  overnight fees. See [eToro](/stonksnitch/brokers/etoro/).

@@ -1,0 +1,105 @@
+---
+title: Interactive Brokers
+description: Connect an Interactive Brokers account through the Flex Web Service.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+stonksnitch reads Interactive Brokers through the **Flex Web Service**: you define a
+report (a *Flex Query*) once, and a token lets stonksnitch download it. The token can
+only fetch reports. It cannot trade.
+
+You need two things from the Client Portal: a **Query ID** and a **token**.
+
+## Create the Flex Query
+
+<Steps>
+
+1. In the Client Portal, open **Performance & Reports → Flex Queries**.
+
+2. Create an **Activity Flex Query**.
+
+3. Add these sections:
+
+   | Section | Note |
+   |---|---|
+   | Trades | select **Executions** only. Orders and closed lots would duplicate rows. |
+   | Cash Transactions | |
+   | Corporate Actions | |
+   | Transfers | |
+   | Open Positions | |
+   | Cash Report | |
+   | Net Asset Value (NAV) in Base | |
+   | Financial Instrument Information | |
+
+4. Set the format to **XML**.
+
+   The period you pick does not matter: stonksnitch asks for the dates it needs.
+
+5. Save, and note the **Query ID**. It is the `query_id` setting.
+
+</Steps>
+
+## Create the token
+
+<Steps>
+
+1. On the same page, open **Flex Web Service Configuration** and enable it.
+
+2. Generate a token with the **longest expiry offered**. Restrict it to your IP
+   address when you can.
+
+3. Note the token and the date it expires.
+
+</Steps>
+
+## Configure the connection
+
+In `config.yaml`:
+
+```yaml
+connections:
+  - name: ibkr
+    kind: ibkr
+    settings:
+      query_id: "123456"             # your Query ID
+      key_expires_on: "2027-12-01"   # the token's expiry date
+      # opened_on: "2021-03-01"      # see below
+    secrets:
+      token: IBKR_FLEX_TOKEN
+```
+
+In the environment (your `.env` file or Kubernetes Secret):
+
+```sh
+IBKR_FLEX_TOKEN=your-token
+```
+
+Restart stonksnitch. The first sync starts right away.
+
+## Settings
+
+| Setting | Required | Meaning |
+|---|---|---|
+| `query_id` | yes | the Query ID of your Activity Flex Query |
+| `opened_on` | no | the day the account was opened, as `YYYY-MM-DD`. With it, the first sync reads the whole history. Without it, the first sync reads the last 365 days. |
+| `key_expires_on` | no | the token's expiry date; stonksnitch warns 14 days ahead |
+
+| Secret | Meaning |
+|---|---|
+| `token` | the Flex Web Service token |
+
+## Good to know
+
+- **Figures are a day behind.** Flex statements are complete up to the previous day's
+  close.
+- **The first sync with `opened_on` takes longer**, because the history is fetched a
+  year at a time.
+- **The token expires.** When it does, the connection shows a *key problem*. Generate
+  a new token, replace the environment variable and update `key_expires_on`.
+- **Repeated failures get a token blocked** by Interactive Brokers. That is why
+  stonksnitch waits a whole interval, not 30 minutes, before retrying after a key or
+  settings problem.
+- **Several accounts**: add one connection per token, each with its own `name`.
+
+If the sync fails, see [When a sync fails](/stonksnitch/operations/troubleshooting/).
