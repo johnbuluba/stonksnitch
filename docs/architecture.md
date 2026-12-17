@@ -24,6 +24,14 @@
    answer to records (`internal/model`): positions, cash, totals,
    transactions, instruments. The records of one answer are written in one
    transaction; a day's snapshot of an account is replaced whole.
+   A position or transaction carries a `model.InstrumentRef`: the module's
+   description of what it is about, in shared terms (the broker's own id,
+   ISIN, plain ticker, country of the listing, kind). The module only
+   describes; `internal/store/instrument.go` decides which descriptions are
+   one row of `instruments`, joining two rows when a later description ties
+   them, so the result does not depend on the order of arrival (the
+   ticker-only guess excepted). `instrument_aliases` keeps every
+   description and the rule that placed it.
 3. **Read** (`internal/store/queries.go`, `internal/server`). Queries add
    euro values from the ECB rates (`internal/fx`) at read time.
 
@@ -49,6 +57,9 @@
 One package under `internal/source/` that registers itself in `init()` and
 implements `source.Source` (`Collect`: fetch and store answers) and
 `source.Normaliser` (`Normalise`: answers to records), with tests against
-invented answers in the broker's real shape; plus a blank import in
+invented answers in the broker's real shape. Its `Normalise` describes each
+instrument as a `model.InstrumentRef`: the broker's decoration removed from
+the ticker, the listing's country worked out from whatever the broker
+gives, and nothing invented (no ISIN is better than a guessed one). Plus a blank import in
 `cmd/stonksnitch/commands.go` and a README section on getting a read-only
 key. The engine, storage, API and page need no change.

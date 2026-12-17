@@ -56,7 +56,13 @@ func (a *app) deriving(st *store.Store) (*normalise.Runner, *fx.Updater) {
 		a.log.Error("exchange rates disabled", "err", err)
 		rates = nil
 	}
-	return normalise.New(st, kinds, a.log), rates
+	runner := normalise.New(st, kinds, a.log)
+	pins := make([]normalise.Pin, len(a.cfg.Instruments))
+	for i, p := range a.cfg.Instruments {
+		pins[i] = normalise.Pin{Connection: p.Connection, Ticker: p.Ticker, Market: p.Market, ISIN: p.ISIN}
+	}
+	runner.SetPins(pins)
+	return runner, rates
 }
 
 func normaliseCmd(a *app) *cobra.Command {

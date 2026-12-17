@@ -26,6 +26,11 @@ config:
       secrets:
         api_key: ETORO_API_KEY
         user_key: ETORO_USER_KEY
+  instruments:
+    - connection: etoro
+      ticker: WRLD
+      market: DE
+      isin: IE00B4L5Y983
 serviceMonitor:
   enabled: true
   labels:

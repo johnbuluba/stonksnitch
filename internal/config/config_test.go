@@ -114,6 +114,10 @@ func TestStructuralErrorsAreFatal(t *testing.T) {
 		{"bad level", "log: {level: loud}\n" + conn("a", ""), []string{dbEnv}, "log.level"},
 		{"bad format", "log: {format: xml}\n" + conn("a", ""), []string{dbEnv}, "log.format"},
 		{"unknown key", "listn: \":1\"\n" + conn("a", ""), []string{dbEnv}, "listn"},
+		{"pin for no connection", conn("a", "") + "instruments:\n  - {connection: b, ticker: ACME, isin: US0378331005}\n", []string{dbEnv}, "connection b"},
+		{"pin without ticker", conn("a", "") + "instruments:\n  - {connection: a, isin: US0378331005}\n", []string{dbEnv}, "ticker"},
+		{"pin with a bad ISIN", conn("a", "") + "instruments:\n  - {connection: a, ticker: ACME, isin: ACME}\n", []string{dbEnv}, "ISIN"},
+		{"pin twice", conn("a", "") + "instruments:\n  - {connection: a, ticker: ACME, isin: US0378331005}\n  - {connection: a, ticker: acme, isin: US5949181045}\n", []string{dbEnv}, "twice"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -212,5 +216,16 @@ func TestSecretsAreTrimmedAndURLPasswordsMasked(t *testing.T) {
 	}
 	if out := fmt.Sprintf("%+v", cfg.Redacted()); strings.Contains(out, "querypw99") {
 		t.Errorf("redacted config shows the password: %s", out)
+	}
+}
+
+func TestInstrumentPinsAreLoaded(t *testing.T) {
+	cfg, err := load(t, "connections:\n  - name: a\n    kind: ibkr\ninstruments:\n  - {connection: a, ticker: wrld, market: de, isin: ie00b4l5y983}\n", dbEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := InstrumentPin{Connection: "a", Ticker: "WRLD", Market: "DE", ISIN: "IE00B4L5Y983"}
+	if len(cfg.Instruments) != 1 || cfg.Instruments[0] != want {
+		t.Errorf("pins %+v", cfg.Instruments)
 	}
 }

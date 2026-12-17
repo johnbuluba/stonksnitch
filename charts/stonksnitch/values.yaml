@@ -38,6 +38,12 @@ config:
   #     key_expires_on: "2027-12-01"
   #   secrets:
   #     token: IBKR_FLEX_TOKEN
+  # -- (list) ISINs for tickers of brokers that give none, to decide which holdings are the same.
+  instruments: []
+  # - connection: etoro
+  #   ticker: WRLD
+  #   market: DE
+  #   isin: IE00B4L5Y983
 
 # -- Extra environment variables (list of name/value or name/valueFrom).
 extraEnv: []

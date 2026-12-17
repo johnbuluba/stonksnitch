@@ -44,6 +44,37 @@ func typeClass(instrumentType string) string {
 	return model.OtherAsset
 }
 
+// suffixMarket maps the exchange suffix of an eToro symbol (VOD.L, BMW.DE)
+// to the country of the listing. A suffix that is not here is part of the
+// ticker (BRK.B).
+var suffixMarket = map[string]string{
+	"L": "GB", "DE": "DE", "PA": "FR", "MI": "IT", "MC": "ES", "AS": "NL", "BR": "BE", "LS": "PT", "HE": "FI", "ST": "SE",
+	"CO": "DK", "OL": "NO", "ZU": "CH", "SW": "CH", "HK": "HK", "AE": "AE", "DH": "AE", "AX": "AU", "ASX": "AU", "T": "JP",
+	"TO": "CA", "IR": "IE", "VI": "AT", "SR": "SA", "EXT": "US", "RTH": "US",
+}
+
+// instrumentOf describes an eToro instrument. eToro gives no ISIN; a symbol
+// without an exchange suffix is a US listing.
+func instrumentOf(ins model.Instrument) model.InstrumentRef {
+	class := typeClass(ins.Type)
+	if strings.HasPrefix(ins.Symbol, "#") {
+		return model.InstrumentRef{} // not described yet
+	}
+	ticker, market := ins.Symbol, ""
+	switch class {
+	case model.Stock, model.ETF:
+		market = "US"
+		if i := strings.LastIndex(ins.Symbol, "."); i > 0 {
+			if m, ok := suffixMarket[strings.ToUpper(ins.Symbol[i+1:])]; ok {
+				ticker, market = ins.Symbol[:i], m
+			}
+		}
+	case model.Crypto:
+		market = model.MarketCrypto
+	}
+	return model.InstrumentRef{Key: ins.ExternalID, Ticker: model.Ticker(ticker), Market: market, Name: ins.Name, Kind: class}
+}
+
 func get(obj map[string]any, name string) string { return source.Text(source.Lookup(obj, name)) }
 
 func amount(obj map[string]any, name, what string) (decimal.Decimal, error) {
@@ -157,10 +188,11 @@ func position(day time.Time, p map[string]any, copiedFrom string, env source.Env
 		}
 	}
 	ins := instrument(env, get(p, "instrumentID"))
-	class := typeClass(ins.Type)
+	class, form := typeClass(ins.Type), model.FormAsset
 	if get(p, "settlementTypeID") == settlementCFD {
-		class = model.CFD
+		class, form = model.CFD, model.FormContract
 	}
+	ref := instrumentOf(ins)
 	leverage := 1
 	if l, err := source.Dec(get(p, "leverage")); err == nil && l.IsPositive() {
 		leverage = int(l.IntPart())
@@ -177,13 +209,13 @@ func position(day time.Time, p map[string]any, copiedFrom string, env source.Env
 		Account: accountTrading, Date: day, Key: id, Symbol: ins.Symbol, Name: ins.Name, AssetClass: class,
 		Quantity: units, Price: price, Currency: accountCurrency, Equity: equity, Exposure: exposure,
 		Cost: decimal.NewNullDecimal(invested), UnrealisedPnL: decimal.NewNullDecimal(pnl),
-		Leverage: leverage, Side: side, CopiedFrom: copiedFrom,
+		Leverage: leverage, Side: side, CopiedFrom: copiedFrom, Instrument: ref, Form: form,
 	})
 	if when, err := stamp(get(p, "openDateTime")); err == nil {
 		recs.Transactions = append(recs.Transactions, model.Transaction{
 			Account: accountTrading, ExternalID: id + ":open", Time: when, Type: opened, BrokerType: "open", AssetClass: class,
 			Symbol: ins.Symbol, Name: ins.Name, Quantity: decimal.NewNullDecimal(units), Price: decimal.NewNullDecimal(openRate),
-			Currency: accountCurrency, Amount: decimal.NewNullDecimal(invested.Neg()), Copied: copiedFrom != "",
+			Currency: accountCurrency, Amount: decimal.NewNullDecimal(invested.Neg()), Copied: copiedFrom != "", Instrument: ref,
 		})
 	}
 	return equity, nil
@@ -326,7 +358,7 @@ func tradeHistory(body any, env source.Env) (model.Records, error) {
 		}
 		copied := get(t, "parentPositionId") != "" && get(t, "parentPositionId") != "0"
 		base := model.Transaction{Account: accountTrading, AssetClass: class, Symbol: ins.Symbol, Name: ins.Name,
-			Quantity: decimal.NewNullDecimal(units), Currency: accountCurrency, Copied: copied}
+			Quantity: decimal.NewNullDecimal(units), Currency: accountCurrency, Copied: copied, Instrument: instrumentOf(ins)}
 		open, cls := base, base
 		open.ExternalID, open.Time, open.Type, open.BrokerType = id+":open", opened, openType, "open"
 		open.Price, open.Amount = decimal.NewNullDecimal(openRate), decimal.NewNullDecimal(invested.Neg())

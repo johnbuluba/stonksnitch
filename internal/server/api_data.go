@@ -346,7 +346,9 @@ type pageChange struct{ Label, Amount, Pct, Tone string }
 
 type pageHolding struct {
 	Symbol, Name, Class, Brokers, Value, Share string
-	Width                                      int
+	// Note warns that the brokers' descriptions were tied by a guess.
+	Note  string
+	Width int
 }
 
 type pageSlice struct {
@@ -443,8 +445,12 @@ func (s *server) insights(ctx context.Context, out *pageOverview) {
 				break
 			}
 			share, width := percent(h.Share)
-			out.Holdings = append(out.Holdings, pageHolding{Symbol: h.Symbol, Name: h.Name, Class: strings.ToLower(h.AssetClass),
-				Brokers: h.Brokers, Value: euro(h.EquityEUR), Share: share, Width: width})
+			row := pageHolding{Symbol: h.Symbol, Name: h.Name, Class: strings.ToLower(h.AssetClass),
+				Brokers: h.Brokers, Value: euro(h.EquityEUR), Share: share, Width: width}
+			if h.MatchedBy == "ticker" {
+				row.Note = "matched by ticker only"
+			}
+			out.Holdings = append(out.Holdings, row)
 		}
 	}
 	// Bars compare the rows with each other: the largest fills the cell.

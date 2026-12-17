@@ -159,3 +159,17 @@ func TestRevertedHoldsAreSkippedToo(t *testing.T) {
 		t.Errorf("%+v", recs)
 	}
 }
+
+func TestNormaliseDescribesInstruments(t *testing.T) {
+	recs := norm(t, "positions", `{"result":{"ps":{"acc":[],"pos":[
+		{"i":"ACME.US","t":1,"k":1,"q":8,"mkt_price":1,"market_value":8,"curr":"USD","issue_nb":"US0000000001","name":"Acme"},
+		{"i":"WRLD.EU","t":1,"k":7,"q":8,"mkt_price":1,"market_value":8,"curr":"EUR","issue_nb":"IE0000000002","name":"World"}]}}}`, nil)
+	us, eu := recs.Positions[0].Instrument, recs.Positions[1].Instrument
+	if us != (model.InstrumentRef{Key: "ACME.US", ISIN: "US0000000001", Ticker: "ACME", Market: "US", Name: "Acme", Kind: model.Stock, Currency: "USD"}) {
+		t.Errorf("US share %+v", us)
+	}
+	// ".EU" names no country: the ISIN identifies it.
+	if eu.Ticker != "WRLD" || eu.Market != model.MarketEurope || eu.Key != "WRLD.EU" || eu.ISIN != "IE0000000002" || eu.Kind != model.ETF {
+		t.Errorf("European ETF %+v", eu)
+	}
+}

@@ -5,12 +5,23 @@ import (
 	"fmt"
 )
 
-// HoldingRow is one thing held, across every account that holds it. The
-// same share at two brokers is one row; a contract on it is another.
+// HoldingRow is one instrument held in one form, across every account that
+// holds it. The same share at two brokers is one row; a contract on it is
+// another.
 type HoldingRow struct {
-	Symbol      string  `bun:"symbol" json:"symbol"`
-	Name        string  `bun:"name" json:"name"`
-	AssetClass  string  `bun:"asset_class" json:"asset_class"`
+	Symbol string `bun:"symbol" json:"symbol"`
+	Name   string `bun:"name" json:"name"`
+	ISIN   string `bun:"isin" json:"isin"`
+	// Market is the country of the listing, "EU" for an unnamed European
+	// venue, or empty.
+	Market     string `bun:"market" json:"market"`
+	AssetClass string `bun:"asset_class" json:"asset_class"`
+	// Form is "asset" for the thing itself, "contract" for a CFD on it.
+	Form string `bun:"form" json:"form"`
+	// MatchedBy says what ties the brokers' descriptions together when
+	// there is more than one: "isin", "ticker+market", or "ticker" when a
+	// country was not known and the ticker alone decided.
+	MatchedBy   string  `bun:"matched_by" json:"matched_by"`
 	Brokers     string  `bun:"brokers" json:"brokers"`
 	Positions   int     `bun:"positions" json:"positions"`
 	Quantity    string  `bun:"quantity" json:"quantity"`
@@ -21,27 +32,37 @@ type HoldingRow struct {
 	Share *string `bun:"share" json:"share"`
 }
 
-// Holdings returns the latest positions merged by ticker, largest first.
-// Brokers spell tickers differently (ACME, ACME.US): what follows the first
-// dot is left out to match them.
+// Holdings returns the latest positions merged by instrument, largest
+// first. A position whose broker did not describe its instrument goes by
+// the broker's symbol.
 func (s *Store) Holdings(ctx context.Context) ([]HoldingRow, error) {
 	rows := []HoldingRow{}
 	err := s.db.NewRaw(`WITH `+latestDays+`,
 		p AS (
-			SELECT upper(split_part(ps.symbol, '.', 1)) AS ticker, ps.name, ps.asset_class, ps.connection, ps.quantity,
-				(ps.asset_class = 'CFD') AS contract,
+			SELECT coalesce('i:' || ps.instrument_id, 's:' || upper(ps.symbol)) AS held, ps.instrument_id, ps.form,
+				upper(ps.symbol) AS symbol, ps.name, ps.asset_class, ps.connection, ps.quantity,
 				`+eur("ps.equity", "ps.currency", "ps.day")+` AS equity_eur,
 				`+eur("ps.exposure", "ps.currency", "ps.day")+` AS exposure_eur,
 				`+eur("ps.unrealised_pnl", "ps.currency", "ps.day")+` AS pnl_eur
-			FROM position_snapshots ps JOIN days d USING (connection, account_id, day))
-		SELECT ticker AS symbol, max(name) AS name, min(asset_class) AS asset_class,
-			string_agg(DISTINCT connection, ', ' ORDER BY connection) AS brokers, count(*)::int AS positions,
-			trim_scale(sum(quantity))::text AS quantity,
-			round(sum(equity_eur), 2)::text AS equity_eur, round(sum(exposure_eur), 2)::text AS exposure_eur,
-			round(sum(pnl_eur), 2)::text AS pnl_eur,
-			round(sum(equity_eur) / nullif((SELECT sum(equity_eur) FROM p), 0), 4)::text AS share
-		FROM p GROUP BY ticker, contract
-		ORDER BY sum(equity_eur) DESC NULLS LAST, ticker, contract`, nil, nil).Scan(ctx, &rows)
+			FROM position_snapshots ps JOIN days d USING (connection, account_id, day)),
+		tie AS (
+			SELECT instrument_id, CASE
+				WHEN count(*) < 2 THEN ''
+				WHEN bool_or(rule = 'ticker') THEN 'ticker'
+				WHEN bool_and(isin <> '') THEN 'isin'
+				ELSE 'ticker+market' END AS matched_by
+			FROM instrument_aliases GROUP BY instrument_id)
+		SELECT coalesce(nullif(max(i.ticker), ''), max(p.symbol)) AS symbol, coalesce(nullif(max(i.name), ''), max(p.name)) AS name,
+			coalesce(max(i.isin), '') AS isin, coalesce(max(i.market), '') AS market, min(p.asset_class) AS asset_class, p.form,
+			coalesce(max(tie.matched_by), '') AS matched_by,
+			string_agg(DISTINCT p.connection, ', ' ORDER BY p.connection) AS brokers, count(*)::int AS positions,
+			trim_scale(sum(p.quantity))::text AS quantity,
+			round(sum(p.equity_eur), 2)::text AS equity_eur, round(sum(p.exposure_eur), 2)::text AS exposure_eur,
+			round(sum(p.pnl_eur), 2)::text AS pnl_eur,
+			round(sum(p.equity_eur) / nullif((SELECT sum(equity_eur) FROM p), 0), 4)::text AS share
+		FROM p LEFT JOIN instruments i ON i.id = p.instrument_id LEFT JOIN tie ON tie.instrument_id = p.instrument_id
+		GROUP BY p.held, p.form
+		ORDER BY sum(p.equity_eur) DESC NULLS LAST, 1, p.form, p.held`, nil, nil).Scan(ctx, &rows)
 	if err != nil {
 		return nil, fmt.Errorf("store: holdings: %w", err)
 	}

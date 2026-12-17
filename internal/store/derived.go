@@ -70,14 +70,20 @@ func (s *Store) ApplyRecords(ctx context.Context, connection string, rawID int64
 				}
 			}
 		}
+		instruments := newInstrumentResolver(tx, connection)
 		for _, p := range recs.Positions {
+			instrument, err := instruments.resolve(ctx, p.Instrument)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO position_snapshots (connection, account_id, day, position_key, symbol, isin, name, asset_class,
-					quantity, price, currency, equity, exposure, cost, unrealised_pnl, leverage, side, copied_from, raw_id)
-				VALUES (?, ?, ?::date, ?, ?, ?, ?, ?, ?::numeric, ?::numeric, ?, ?::numeric, ?::numeric, ?::numeric, ?::numeric, ?, ?, ?, ?)`,
+					quantity, price, currency, equity, exposure, cost, unrealised_pnl, leverage, side, copied_from, raw_id,
+					instrument_id, form)
+				VALUES (?, ?, ?::date, ?, ?, ?, ?, ?, ?::numeric, ?::numeric, ?, ?::numeric, ?::numeric, ?::numeric, ?::numeric, ?, ?, ?, ?, ?, ?)`,
 				connection, p.Account, dayArg(p.Date), p.Key, p.Symbol, p.ISIN, p.Name, p.AssetClass,
 				num(p.Quantity), num(p.Price), p.Currency, num(p.Equity), num(p.Exposure), nnum(p.Cost), nnum(p.UnrealisedPnL),
-				max(p.Leverage, 1), sideOrLong(p.Side), p.CopiedFrom, rawID); err != nil {
+				max(p.Leverage, 1), sideOrLong(p.Side), p.CopiedFrom, rawID, instrument, formOrAsset(p.Form)); err != nil {
 				return fmt.Errorf("position %s: %w", p.Key, err)
 			}
 		}
@@ -112,23 +118,28 @@ func (s *Store) ApplyRecords(ctx context.Context, connection string, rawID int64
 			}
 		}
 		for _, x := range recs.Transactions {
+			instrument, err := instruments.resolve(ctx, x.Instrument)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO transactions (connection, account_id, external_id, ts, type, broker_type, asset_class, symbol, isin, name,
-					quantity, price, currency, amount, fee, fee_currency, copied, raw_id)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?::numeric, ?, ?::numeric, ?::numeric, ?, ?, ?)
+					quantity, price, currency, amount, fee, fee_currency, copied, raw_id, instrument_id)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?::numeric, ?, ?::numeric, ?::numeric, ?, ?, ?, ?)
 				ON CONFLICT (connection, account_id, external_id) DO UPDATE SET
 					ts = EXCLUDED.ts, type = EXCLUDED.type, broker_type = EXCLUDED.broker_type, asset_class = EXCLUDED.asset_class,
 					symbol = EXCLUDED.symbol, isin = EXCLUDED.isin, name = EXCLUDED.name, quantity = EXCLUDED.quantity,
 					price = EXCLUDED.price, currency = EXCLUDED.currency, amount = EXCLUDED.amount, fee = EXCLUDED.fee,
-					fee_currency = EXCLUDED.fee_currency, copied = EXCLUDED.copied, raw_id = EXCLUDED.raw_id`,
+					fee_currency = EXCLUDED.fee_currency, copied = EXCLUDED.copied, raw_id = EXCLUDED.raw_id,
+					instrument_id = EXCLUDED.instrument_id`,
 				connection, x.Account, x.ExternalID, x.Time.UTC(), x.Type, x.BrokerType, x.AssetClass, x.Symbol, x.ISIN, x.Name,
-				nnum(x.Quantity), nnum(x.Price), x.Currency, nnum(x.Amount), nnum(x.Fee), x.FeeCurrency, x.Copied, rawID); err != nil {
+				nnum(x.Quantity), nnum(x.Price), x.Currency, nnum(x.Amount), nnum(x.Fee), x.FeeCurrency, x.Copied, rawID, instrument); err != nil {
 				return fmt.Errorf("transaction %s: %w", x.ExternalID, err)
 			}
 		}
 		for _, i := range recs.Instruments {
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO instruments (connection, external_id, symbol, name, type) VALUES (?, ?, ?, ?, ?)
+				INSERT INTO broker_instruments (connection, external_id, symbol, name, type) VALUES (?, ?, ?, ?, ?)
 				ON CONFLICT (connection, external_id) DO UPDATE SET symbol = EXCLUDED.symbol, name = EXCLUDED.name, type = EXCLUDED.type`,
 				connection, i.ExternalID, i.Symbol, i.Name, i.Type); err != nil {
 				return fmt.Errorf("instrument %s: %w", i.ExternalID, err)
@@ -140,6 +151,13 @@ func (s *Store) ApplyRecords(ctx context.Context, connection string, rawID int64
 		return fmt.Errorf("store: apply records of document %d: %w", rawID, err)
 	}
 	return nil
+}
+
+func formOrAsset(form string) string {
+	if form == "" {
+		return model.FormAsset
+	}
+	return form
 }
 
 func sideOrLong(side string) string {
@@ -231,7 +249,8 @@ func (s *Store) NormaliseStats(ctx context.Context) (map[string]NormaliseStat, e
 // ResetDerived empties everything that is made from raw documents, so that
 // it can be made again. Exchange rates stay: they come from elsewhere.
 func (s *Store) ResetDerived(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `TRUNCATE snapshot_days, position_snapshots, cash_snapshots, account_totals, transactions, instruments, normalised_documents`)
+	_, err := s.db.ExecContext(ctx, `TRUNCATE snapshot_days, position_snapshots, cash_snapshots, account_totals, transactions, broker_instruments,
+		instrument_aliases, instruments, normalised_documents RESTART IDENTITY`)
 	if err != nil {
 		return fmt.Errorf("store: reset derived data: %w", err)
 	}
@@ -247,7 +266,7 @@ func (s *Store) Instruments(ctx context.Context, connection string) (map[string]
 		Name       string `bun:"name"`
 		Type       string `bun:"type"`
 	}
-	if err := s.db.NewRaw(`SELECT external_id, symbol, name, type FROM instruments WHERE connection = ?`, connection).Scan(ctx, &rows); err != nil {
+	if err := s.db.NewRaw(`SELECT external_id, symbol, name, type FROM broker_instruments WHERE connection = ?`, connection).Scan(ctx, &rows); err != nil {
 		return nil, fmt.Errorf("store: instruments: %w", err)
 	}
 	out := make(map[string]model.Instrument, len(rows))
@@ -338,7 +357,7 @@ func (s *Store) LatestRateDay(ctx context.Context) (time.Time, error) {
 
 // readable is what a read-only role may see: the normalised data, never the
 // raw broker answers.
-var readable = []string{"portfolio_daily", "snapshot_days", "position_snapshots", "cash_snapshots", "account_totals", "transactions", "instruments", "fx_rates"}
+var readable = []string{"portfolio_daily", "snapshot_days", "position_snapshots", "cash_snapshots", "account_totals", "transactions", "instruments", "instrument_aliases", "broker_instruments", "fx_rates"}
 
 // GrantRead lets an existing database role read the normalised data, for a
 // dashboard. It reports false when the role does not exist.

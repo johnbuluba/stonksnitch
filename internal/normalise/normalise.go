@@ -4,10 +4,14 @@ package normalise
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,7 +23,7 @@ import (
 // Version is the version of the mappings. Raising it makes every stored
 // document be read again, which is how a corrected mapping reaches data
 // that was already stored.
-const Version = 3
+const Version = 4
 
 // emptyGraceDays is how long an account that reports nothing is still
 // shown as it last was. An empty answer is what a broker sends when its
@@ -54,12 +58,60 @@ type DB interface {
 	SetRebuilding(ctx context.Context, on bool) error
 }
 
+// Pin says that what a connection calls by a ticker (in a market, when
+// given) is the instrument with this ISIN. It is used where the broker
+// gives no ISIN of its own.
+type Pin struct {
+	Connection, Ticker, Market, ISIN string
+}
+
 // Runner normalises what is pending. One run at a time.
 type Runner struct {
 	db    DB
 	kinds map[string]string // connection name -> source kind
 	log   *slog.Logger
 	mu    sync.Mutex
+	pins  []Pin
+}
+
+// SetPins replaces the pinned ISINs. Derived data made with other pins is
+// made again on the next run.
+func (r *Runner) SetPins(pins []Pin) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pins = append([]Pin(nil), pins...)
+	for i := range r.pins {
+		r.pins[i].Ticker = model.Ticker(r.pins[i].Ticker)
+	}
+}
+
+// pin fills in the ISIN of a description the configuration knows better.
+func (r *Runner) pin(connection string, ref *model.InstrumentRef) {
+	if ref.ISIN != "" || ref.Ticker == "" {
+		return
+	}
+	for _, p := range r.pins {
+		if p.Connection == connection && p.Ticker == model.Ticker(ref.Ticker) && (p.Market == "" || p.Market == ref.Market) {
+			ref.ISIN, ref.Pinned = p.ISIN, true
+			return
+		}
+	}
+}
+
+// madeWith names what the derived data depends on besides the documents:
+// the version of the mappings and the pins.
+func (r *Runner) madeWith() string {
+	current := strconv.Itoa(Version)
+	if len(r.pins) == 0 {
+		return current
+	}
+	lines := make([]string, len(r.pins))
+	for i, p := range r.pins {
+		lines[i] = strings.Join([]string{p.Connection, p.Ticker, p.Market, p.ISIN}, "|")
+	}
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return current + "+" + hex.EncodeToString(sum[:6])
 }
 
 // New returns a runner. kinds maps each configured connection to its kind.
@@ -164,18 +216,18 @@ func (r *Runner) reset(ctx context.Context) error {
 }
 
 // ensureVersion empties the derived data when it was made by another
-// version of the mappings.
+// version of the mappings or with other pins.
 func (r *Runner) ensureVersion(ctx context.Context) error {
 	stored, err := r.db.Meta(ctx, metaVersion)
 	if err != nil {
 		return err
 	}
-	current := strconv.Itoa(Version)
+	current := r.madeWith()
 	if stored == current {
 		return nil
 	}
 	if stored != "" {
-		r.log.Info("the mappings changed; rebuilding the derived data", "from", stored, "to", current)
+		r.log.Info("the mappings or the pinned instruments changed; rebuilding the derived data", "from", stored, "to", current)
 		if err := r.reset(ctx); err != nil {
 			return err
 		}
@@ -246,6 +298,12 @@ func (r *Runner) one(ctx context.Context, ref store.RawRef, cache map[string]map
 			totals = append(totals, t)
 		}
 		recs.Totals = totals
+	}
+	for i := range recs.Positions {
+		r.pin(ref.Connection, &recs.Positions[i].Instrument)
+	}
+	for i := range recs.Transactions {
+		r.pin(ref.Connection, &recs.Transactions[i].Instrument)
 	}
 	if err := r.db.ApplyRecords(ctx, ref.Connection, ref.ID, Version, recs); err != nil {
 		return err

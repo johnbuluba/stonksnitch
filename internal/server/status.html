@@ -95,7 +95,7 @@
 <tr>
   <td><div class="name">{{.Symbol}}</div><div class="sub">{{.Name}}</div></td>
   <td>{{.Class}}</td>
-  <td>{{.Brokers}}</td>
+  <td>{{.Brokers}}{{if .Note}}<div class="sub">{{.Note}}</div>{{end}}</td>
   <td class="num">{{.Value}}</td>
   <td class="num">{{.Share}}</td>
   <td class="barcell"><div class="bar" style="width: {{.Width}}%"></div></td>

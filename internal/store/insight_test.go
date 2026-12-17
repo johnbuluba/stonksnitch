@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/johnbuluba/stonksnitch/internal/model"
@@ -15,6 +16,16 @@ func seedInsight(t *testing.T, s *Store) {
 		p := pos(account, day, key, equity)
 		p.Symbol, p.Name, p.AssetClass, p.Currency = symbol, name, class, "EUR"
 		p.Exposure, p.UnrealisedPnL = dec(exposure), ndec(pnl)
+		// What the broker's module makes of it: Freedom24 gives an ISIN,
+		// eToro does not; a contract is held on the share itself.
+		ticker, _, _ := strings.Cut(symbol, ".")
+		p.Instrument = model.InstrumentRef{Key: symbol, Ticker: ticker, Market: "US", Name: name, Kind: class}
+		if account == "a" {
+			p.Instrument.ISIN = "US0000000001"
+		}
+		if class == model.CFD {
+			p.Instrument.Kind, p.Form = model.Stock, model.FormContract
+		}
 		return p
 	}
 	apply := func(conn string, recs model.Records) {
@@ -45,13 +56,46 @@ func TestHoldingsMergeTheSameShareAcrossBrokers(t *testing.T) {
 	if wrld.Symbol != "WRLD" || str(wrld.EquityEUR) != "450.00" || str(wrld.Share) != "0.5000" {
 		t.Errorf("WRLD %+v (%s, %s)", wrld, str(wrld.EquityEUR), str(wrld.Share))
 	}
+	if acme.ISIN != "US0000000001" || acme.Market != "US" || acme.Form != model.FormAsset || acme.MatchedBy != "ticker+market" || acme.Name != "Acme Corp" {
+		t.Errorf("ACME is identified as %+v", acme)
+	}
+	if wrld.ISIN != "" || wrld.MatchedBy != "" || wrld.Form != model.FormAsset {
+		t.Errorf("WRLD is identified as %+v", wrld)
+	}
 	if acme.Symbol != "ACME" || acme.AssetClass != model.Stock || acme.Brokers != "etoro, f24" || acme.Positions != 2 ||
 		str(acme.EquityEUR) != "400.00" || str(acme.PnLEUR) != "20.00" || str(acme.Share) != "0.4444" {
 		t.Errorf("ACME %+v (%s, pnl %s, share %s)", acme, str(acme.EquityEUR), str(acme.PnLEUR), str(acme.Share))
 	}
 	// The contract is not the share: its own row, equity counted, exposure shown.
+	if cfd.Form != model.FormContract || cfd.ISIN != "US0000000001" {
+		t.Errorf("the contract is not a contract on the same share: %+v", cfd)
+	}
 	if cfd.Symbol != "ACME" || cfd.AssetClass != model.CFD || str(cfd.EquityEUR) != "50.00" || str(cfd.ExposureEUR) != "250.00" {
 		t.Errorf("contract %+v", cfd)
+	}
+}
+
+func TestHoldingsWithoutAnInstrumentGoByTheirSymbol(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 17)
+	mk := func(key, symbol string) model.Position {
+		p := pos("a", day, key, "10")
+		p.Symbol, p.Currency = symbol, "EUR"
+		return p
+	}
+	recs := model.Records{Snapshots: []model.AccountDate{{Account: "a", Date: day}},
+		Positions: []model.Position{mk("1", "#77"), mk("2", "#77"), mk("3", "1")}}
+	if err := s.ApplyRecords(ctx, "etoro", rawDoc(t, s, "etoro", "x"), 1, recs); err != nil {
+		t.Fatal(err)
+	}
+	// An instrument whose id happens to equal a symbol is not that symbol.
+	hold(t, s, described{conn: "ibkr", ref: ref("111", "US0000000001", "ACME", "US", model.Stock)})
+	rows, err := s.Holdings(ctx)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("%d rows, %v: %+v", len(rows), err, rows)
+	}
+	if rows[0].Symbol != "ACME" || rows[1].Symbol != "#77" || rows[1].Positions != 2 || rows[2].Symbol != "1" {
+		t.Errorf("rows %+v", rows)
 	}
 }
 

@@ -118,7 +118,7 @@ func (d *fakeData) Transactions(_ context.Context, f store.TransactionFilter) ([
 	return []store.TransactionRow{{Time: "2026-12-18T15:00:00Z", Connection: "ibkr", ExternalID: "1", Type: "BUY", Copied: true}}, nil
 }
 func (d *fakeData) Holdings(context.Context) ([]store.HoldingRow, error) {
-	rows := []store.HoldingRow{{Symbol: "WRLD", Name: "World ETF", AssetClass: "ETF", Brokers: "etoro, freedom24", Positions: 2, Quantity: "25",
+	rows := []store.HoldingRow{{Symbol: "WRLD", Name: "World ETF", AssetClass: "ETF", Brokers: "etoro, freedom24", Positions: 2, Quantity: "25", MatchedBy: "ticker",
 		EquityEUR: sp("9000.00"), ExposureEUR: sp("9000.00"), Share: sp("0.5625")}}
 	for i := 0; i < 24; i++ {
 		rows = append(rows, store.HoldingRow{Symbol: "S" + strconv.Itoa(i), AssetClass: "STOCK", Brokers: "etoro", EquityEUR: sp("10.00"), Share: sp("0.0100")})
@@ -974,7 +974,7 @@ func TestPageShowsChangesHoldingsAndAllocation(t *testing.T) {
 	// 1 day: -150.33 + 0.52 = -149.81 over the two accounts that have a
 	// figure, against 16500.66 + 148.00 before: -0.90 %. 7 days: one account.
 	for _, want := range []string{"Largest holdings", "WRLD", "World ETF", "etoro, freedom24", "9,000.00", "56.3 %", `width: 100%`, `width: 2%`,
-		"and 5 smaller holdings", "Where it is", "stock", "67.0 %", "cash", "91.4 %",
+		"and 5 smaller holdings", "matched by ticker only", "Where it is", "stock", "67.0 %", "cash", "91.4 %",
 		"1 day (2 of 3 accounts)", "−149.81", "(−0.90 %)", "7 days (1 of 3 accounts)", "&#43;350.33"} {
 		if !strings.Contains(in, want) {
 			t.Errorf("logged-in page lacks %q", want)

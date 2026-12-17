@@ -97,6 +97,50 @@ func assetClass(category, sub string) string {
 	return model.OtherAsset
 }
 
+// listingMarket maps IBKR's listing exchange to the country of the listing.
+func listingMarket(exchange string) string {
+	switch exchange {
+	case "NASDAQ", "NYSE", "ARCA", "AMEX", "BATS", "IEX", "PINK", "CBOE":
+		return "US"
+	case "IBIS", "IBIS2", "FWB", "FWB2", "GETTEX", "GETTEX2", "TGATE", "SWB", "SWB2":
+		return "DE"
+	case "LSE", "LSEETF", "LSEIOB1":
+		return "GB"
+	case "SBF":
+		return "FR"
+	case "AEB":
+		return "NL"
+	case "BVME", "BVME.ETF":
+		return "IT"
+	case "BM":
+		return "ES"
+	case "EBS":
+		return "CH"
+	case "SEHK":
+		return "HK"
+	case "TSEJ":
+		return "JP"
+	case "TSE", "VENTURE":
+		return "CA"
+	case "ASX":
+		return "AU"
+	}
+	return ""
+}
+
+// instrumentOf describes what a row is about.
+func instrumentOf(e element) model.InstrumentRef {
+	if e.attr("symbol") == "" && e.attr("isin") == "" {
+		return model.InstrumentRef{}
+	}
+	class := assetClass(e.attr("assetCategory"), e.attr("subCategory"))
+	if class == model.Currency {
+		return model.InstrumentRef{} // a currency pair is not an instrument held
+	}
+	return model.InstrumentRef{Key: e.attr("conid"), ISIN: e.attr("isin"), Ticker: model.Ticker(e.attr("symbol")), Market: listingMarket(e.attr("listingExchange")),
+		Name: e.attr("description"), Kind: class, Currency: e.attr("currency")}
+}
+
 // cashType maps the type of a cash transaction; ok is false when the type
 // is not known.
 func cashType(kind string, amount decimal.Decimal) (string, bool) {
@@ -186,11 +230,15 @@ func statement(st element, recs *model.Records) error {
 		if key == "" {
 			key = p.attr("symbol")
 		}
+		form := model.FormAsset
+		if assetClass(p.attr("assetCategory"), p.attr("subCategory")) == model.CFD {
+			form = model.FormContract
+		}
 		recs.Positions = append(recs.Positions, model.Position{
 			Account: account, Date: day, Key: key, Symbol: p.attr("symbol"), ISIN: p.attr("isin"), Name: p.attr("description"),
 			AssetClass: assetClass(p.attr("assetCategory"), p.attr("subCategory")), Quantity: quantity, Price: price,
 			Currency: p.attr("currency"), Equity: value, Exposure: value, Cost: cost, UnrealisedPnL: pnl,
-			Leverage: 1, Side: strings.ToLower(p.attr("side")),
+			Leverage: 1, Side: strings.ToLower(p.attr("side")), Instrument: instrumentOf(p), Form: form,
 		})
 		computed = computed.Add(value.Mul(rate))
 		holdings++
@@ -310,6 +358,7 @@ func trade(account string, tr element, recs *model.Records) error {
 		Account: account, ExternalID: id, Time: when, Type: kind, BrokerType: tr.attr("buySell"), AssetClass: class,
 		Symbol: tr.attr("symbol"), ISIN: tr.attr("isin"), Name: tr.attr("description"), Quantity: quantity, Price: price,
 		Currency: tr.attr("currency"), Amount: proceeds, Fee: commission, FeeCurrency: tr.attr("ibCommissionCurrency"),
+		Instrument: instrumentOf(tr),
 	})
 	return nil
 }
@@ -334,7 +383,7 @@ func cashTransaction(account string, c element, fallback time.Time, recs *model.
 	recs.Transactions = append(recs.Transactions, model.Transaction{
 		Account: account, ExternalID: id, Time: when, Type: kind, BrokerType: c.attr("type"), AssetClass: assetClass(c.attr("assetCategory"), c.attr("subCategory")),
 		Symbol: c.attr("symbol"), ISIN: c.attr("isin"), Name: c.attr("description"), Currency: c.attr("currency"),
-		Amount: decimal.NewNullDecimal(amount),
+		Amount: decimal.NewNullDecimal(amount), Instrument: instrumentOf(c),
 	})
 	return nil
 }

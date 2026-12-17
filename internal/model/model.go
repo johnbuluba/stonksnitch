@@ -3,6 +3,7 @@
 package model
 
 import (
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -72,6 +73,10 @@ type Position struct {
 	Leverage      int
 	Side          string // "long" or "short"
 	CopiedFrom    string // the copied trader, for positions held through a copy
+	// Instrument says what is held, in terms every broker shares; Form
+	// says how: the asset itself, or a contract on it.
+	Instrument InstrumentRef
+	Form       string
 }
 
 // Cash is a cash balance of an account in one currency on one day.
@@ -114,6 +119,55 @@ type Transaction struct {
 	Fee         decimal.NullDecimal
 	FeeCurrency string
 	Copied      bool // made through a copy
+	// Instrument says what was traded or paid on; empty for plain cash.
+	Instrument InstrumentRef
+}
+
+// Forms of holding something.
+const (
+	FormAsset    = "asset"    // the thing itself
+	FormContract = "contract" // a contract on it, such as a CFD
+)
+
+// InstrumentRef describes an instrument the way a broker's module can:
+// with the broker's decoration removed, in a vocabulary shared by all
+// modules. Which descriptions are the same instrument is decided above the
+// modules, by ISIN when there is one and by ticker and market otherwise.
+type InstrumentRef struct {
+	// Key is the broker's own id for the instrument (a contract id, an
+	// instrument id, the broker's symbol): the same in every document
+	// that speaks of it.
+	Key  string
+	ISIN string
+	// Ticker is the plain ticker: no exchange suffix, upper case.
+	Ticker string
+	// Market is the country of the listing as a two-letter code (US, DE,
+	// GB, HK…), MarketEurope when the broker only says "a European
+	// venue", or "" when it does not say.
+	Market string
+	Name   string
+	// Kind is the asset class of the instrument itself: a contract on a
+	// share has Kind STOCK.
+	Kind     string
+	Currency string
+	// Pinned is set when the ISIN comes from the configuration, not from
+	// the broker.
+	Pinned bool
+}
+
+// MarketEurope and MarketCrypto are markets that are not a country.
+const (
+	MarketEurope = "EU"
+	MarketCrypto = "CRYPTO"
+)
+
+// Known reports whether the reference names anything.
+func (r InstrumentRef) Known() bool { return r.ISIN != "" || r.Ticker != "" }
+
+// Ticker brings a ticker to the shared spelling: upper case, share classes
+// after a dot (BRK B and BRK-B become BRK.B).
+func Ticker(text string) string {
+	return strings.NewReplacer(" ", ".", "-", ".").Replace(strings.ToUpper(strings.TrimSpace(text)))
 }
 
 // Instrument is a broker's description of something tradable, for brokers

@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"github.com/johnbuluba/stonksnitch/internal/model"
 	"net/url"
 	"os"
 	"regexp"
@@ -45,6 +46,9 @@ type Config struct {
 	Database     DatabaseConfig `koanf:"database"`
 	API          APIConfig      `koanf:"api"`
 	Connections  []Connection   `koanf:"connections"`
+	// Instruments pins an ISIN to what a connection calls by a ticker,
+	// for brokers that give none: it decides which holdings are the same.
+	Instruments []InstrumentPin `koanf:"instruments"`
 
 	// IgnoredEnv lists the environment variables that carry the prefix but
 	// name no setting. They are ignored, not an error: Kubernetes injects
@@ -100,6 +104,17 @@ type Connection struct {
 	// Problem says why the connection cannot be used yet; empty when it can.
 	Problem string `koanf:"-"`
 }
+
+// InstrumentPin says that a connection's ticker (in a market, when given)
+// is the instrument with this ISIN.
+type InstrumentPin struct {
+	Connection string `koanf:"connection"`
+	Ticker     string `koanf:"ticker"`
+	Market     string `koanf:"market"`
+	ISIN       string `koanf:"isin"`
+}
+
+var isinRE = regexp.MustCompile(`^[A-Z]{2}[A-Z0-9]{9}[0-9]$`)
 
 // Options says where Load reads from.
 type Options struct {
@@ -305,6 +320,27 @@ func (c *Config) validate() error {
 				add("%s.secrets.%s: must name an environment variable", where, name)
 			}
 		}
+	}
+	pinned := map[string]bool{}
+	for i := range c.Instruments {
+		pin := &c.Instruments[i]
+		where := fmt.Sprintf("instruments[%d]", i)
+		pin.Ticker, pin.Market = model.Ticker(pin.Ticker), strings.ToUpper(strings.TrimSpace(pin.Market))
+		pin.ISIN = strings.ToUpper(strings.TrimSpace(pin.ISIN))
+		if !seen[pin.Connection] {
+			add("%s.connection: there is no connection %s", where, pin.Connection)
+		}
+		if pin.Ticker == "" {
+			add("%s.ticker: required", where)
+		}
+		if !isinRE.MatchString(pin.ISIN) {
+			add("%s.isin: %q is not an ISIN", where, pin.ISIN)
+		}
+		key := pin.Connection + "|" + pin.Ticker + "|" + pin.Market
+		if pinned[key] {
+			add("%s: %s %s is pinned twice", where, pin.Connection, pin.Ticker)
+		}
+		pinned[key] = true
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %w", errors.Join(errs...))

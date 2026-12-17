@@ -171,3 +171,24 @@ func TestNormaliseUndatableRowIsKeptAsOther(t *testing.T) {
 		t.Errorf("unknown %d", recs.Unknown)
 	}
 }
+
+func TestNormaliseDescribesInstruments(t *testing.T) {
+	with := strings.Replace(fullStatement, `symbol="ACME" description="ACME CORP" conid="111"`, `symbol="ACME" description="ACME CORP" conid="111" listingExchange="NASDAQ"`, 1)
+	recs := normaliseText(t, with)
+	got := recs.Positions[0].Instrument
+	want := model.InstrumentRef{Key: "111", ISIN: "US0000000001", Ticker: "ACME", Market: "US", Name: "ACME CORP", Kind: model.Stock, Currency: "USD"}
+	if got != want || recs.Positions[0].Form != model.FormAsset {
+		t.Errorf("instrument %+v form %q", got, recs.Positions[0].Form)
+	}
+	for _, x := range recs.Transactions {
+		if x.Type == model.FX && x.Instrument.Known() {
+			t.Errorf("a currency conversion names an instrument: %+v", x.Instrument)
+		}
+		if x.ExternalID == "6001" && x.Instrument.ISIN != "US0000000001" {
+			t.Errorf("the dividend does not name its share: %+v", x.Instrument)
+		}
+	}
+	if model.Ticker("brk b") != "BRK.B" || model.Ticker("BRK-B") != "BRK.B" {
+		t.Error("share classes are not spelled alike")
+	}
+}

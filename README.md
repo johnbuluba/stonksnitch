@@ -35,8 +35,8 @@ eToro (its API does not have them; a statement import is planned).
   for the account. The difference is shown on the page, exported and
   available as a metric. It is normally a few hundredths of a percent.
 - **Holdings and allocation**: the same share held at two brokers is one
-  holding (tickers are matched ignoring what follows the first dot:
-  `ACME.US` and `ACME`); everything is split by kind, broker or currency.
+  holding, whatever each broker calls it (see [Instruments](#instruments));
+  everything is split by kind, broker or currency.
 - **Changes**: the value against one, seven and thirty days earlier. A
   change is left empty when no figure is close enough to that day.
 - **Transactions**: trades, currency conversions, deposits, withdrawals,
@@ -172,6 +172,39 @@ A connection whose variable is unset, empty or still `REPLACE_ME` shows as
 "not configured" and is skipped; the others keep running. You can add
 brokers one at a time.
 
+### Instruments
+
+Every broker names things its own way: `ACME`, `ACME.US`, a contract
+number. Each broker's module translates what it gets into one description
+(ISIN when the broker gives one, plain ticker, country of the listing,
+kind), and stonksnitch decides which descriptions are the same instrument:
+
+- the same ISIN is the same instrument, under whatever ticker;
+- without an ISIN, the same ticker in the same country is the same
+  instrument (`ACME` on eToro and `ACME.US` on Freedom24), unless the two
+  carry different ISINs;
+- when one side does not name a country (Freedom24's `.EU`), the ticker
+  alone decides, only if exactly one instrument fits and only between
+  shares and funds. That is a guess: the holding says `matched_by: ticker`
+  and the page marks it.
+
+A CFD is held on the same instrument as the share and shown as its own row
+(`form: contract`). The tables `instruments` and `instrument_aliases` show
+what was matched to what, and by which rule.
+
+Where a broker gives no ISIN and the guess is wrong or missing, say it:
+
+```yaml
+instruments:
+  - connection: etoro        # the connection that uses this ticker
+    ticker: WRLD             # as that broker spells it, without the exchange suffix
+    market: DE               # optional: only this listing
+    isin: IE00B4L5Y983
+```
+
+Changing this list makes the normalised data be built again at the next
+start.
+
 ## Getting read-only keys
 
 ### Interactive Brokers
@@ -224,7 +257,7 @@ statement file in a later stage.
 | `GET /api/v1/cash[?date=]` | read | cash balances |
 | `GET /api/v1/value-history[?from=&to=]` | read | each account's value per day; the last 365 days by default |
 | `GET /api/v1/transactions[?connection=&from=&to=&limit=]` | read | movements, newest first |
-| `GET /api/v1/holdings` | read | what you hold, merged across brokers by ticker (a contract on a share is its own row), largest first, with each holding's share |
+| `GET /api/v1/holdings` | read | what you hold, merged across brokers by instrument (a contract on a share is its own row), with ISIN, market and what the match rests on, largest first, with each holding's share |
 | `GET /api/v1/allocation[?by=asset_class\|broker\|currency]` | read | everything held, cash included, split one way |
 | `GET /api/v1/changes` | read | each account's latest value against one, seven and thirty days earlier |
 | `GET /api/v1/raw?connection=&endpoint=&limit=` | admin | stored answers, newest first, without content |

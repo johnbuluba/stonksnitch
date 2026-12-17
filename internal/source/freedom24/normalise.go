@@ -85,6 +85,19 @@ func instrumentClass(kind, sub string) string {
 	return model.OtherAsset
 }
 
+// instrumentOf reads Freedom24's "TICKER.MARKET" (ACME.US). The suffix EU
+// means "a European venue" and names no country.
+func instrumentOf(symbol, isin, name, class, currency string) model.InstrumentRef {
+	if class != model.Stock && class != model.ETF && class != model.Bond {
+		return model.InstrumentRef{} // options, currencies: not a holding to merge
+	}
+	ticker, market := symbol, ""
+	if i := strings.LastIndex(symbol, "."); i > 0 {
+		ticker, market = symbol[:i], strings.ToUpper(symbol[i+1:])
+	}
+	return model.InstrumentRef{Key: symbol, ISIN: isin, Ticker: model.Ticker(ticker), Market: market, Name: name, Kind: class, Currency: currency}
+}
+
 func amount(obj map[string]any, name, what string) (decimal.Decimal, error) {
 	text := source.Text(obj[name])
 	d, err := source.Need(text)
@@ -162,8 +175,9 @@ func positions(account string, day time.Time, body map[string]any) (model.Record
 		pos := model.Position{
 			Account: account, Date: day, Key: ticker, Symbol: ticker, ISIN: source.Text(p["issue_nb"]), Name: source.Text(p["name"]),
 			AssetClass: instrumentClass(source.Text(p["t"]), source.Text(p["k"])), Quantity: quantity, Price: price,
-			Currency: source.Text(p["curr"]), Equity: value, Exposure: value, Leverage: 1, Side: "long",
+			Currency: source.Text(p["curr"]), Equity: value, Exposure: value, Leverage: 1, Side: "long", Form: model.FormAsset,
 		}
+		pos.Instrument = instrumentOf(ticker, pos.ISIN, pos.Name, pos.AssetClass, pos.Currency)
 		if quantity.IsNegative() {
 			pos.Side = "short"
 		}
@@ -231,6 +245,7 @@ func trades(account string, zone *time.Location, body map[string]any) (model.Rec
 			AssetClass: class, Symbol: source.Text(t["instr_nm"]), Quantity: decimal.NewNullDecimal(quantity),
 			Price: decimal.NewNullDecimal(price), Currency: source.Text(t["curr_c"]), Amount: decimal.NewNullDecimal(sum),
 		}
+		x.Instrument = instrumentOf(x.Symbol, "", "", class, x.Currency)
 		// The commission is text such as "not ready yet" until it is known.
 		if fee, err := source.Dec(source.Text(t["commission"])); err == nil && source.Text(t["commission"]) != "" {
 			x.Fee, x.FeeCurrency = decimal.NewNullDecimal(fee), source.Text(t["commission_currency"])
@@ -271,6 +286,7 @@ func cashFlows(account string, body map[string]any) (model.Records, error) {
 		}
 		if m := tickerInComment.FindStringSubmatch(comment); m != nil {
 			x.Symbol = m[1]
+			x.Instrument = instrumentOf(m[1], "", "", model.Stock, "")
 		}
 		recs.Transactions = append(recs.Transactions, x)
 	}

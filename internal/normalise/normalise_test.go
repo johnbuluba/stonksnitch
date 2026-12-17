@@ -38,6 +38,16 @@ func (fakeSource) Normalise(doc source.Stored, env source.Env) (model.Records, e
 		return model.Records{}, errors.New("unexpected shape")
 	case string(doc.Content) == "panic":
 		panic("boom")
+	case string(doc.Content) == "held":
+		return model.Records{
+			Snapshots: []model.AccountDate{{Account: "a", Date: day}},
+			Positions: []model.Position{
+				{Account: "a", Date: day, Key: "1", Instrument: model.InstrumentRef{Key: "7", Ticker: "ACME", Market: "US"}},
+				{Account: "a", Date: day, Key: "2", Instrument: model.InstrumentRef{Key: "8", Ticker: "ACME", Market: "DE"}},
+				{Account: "a", Date: day, Key: "3", Instrument: model.InstrumentRef{Key: "9", Ticker: "WRLD", ISIN: "IE0000000002"}},
+			},
+			Transactions: []model.Transaction{{Account: "a", ExternalID: "x", Instrument: model.InstrumentRef{Key: "7", Ticker: "ACME", Market: "US"}}},
+		}, nil
 	case string(doc.Content) == "empty":
 		return model.Records{
 			Snapshots: []model.AccountDate{{Account: "a", Date: day}, {Account: "b", Date: day}},
@@ -230,15 +240,15 @@ func TestOnlyOneProcessNormalises(t *testing.T) {
 
 func TestVersionChangeRebuilds(t *testing.T) {
 	db := newDB(raw("e", "one"))
-	db.meta[metaVersion] = "2"
+	db.meta[metaVersion] = "3"
 	db.done[1] = "ok"
 	res, err := runner(db).Run(ctx)
-	if err != nil || db.resets != 1 || res.Documents != 1 || db.meta[metaVersion] != "3" {
+	if err != nil || db.resets != 1 || res.Documents != 1 || db.meta[metaVersion] != "4" {
 		t.Errorf("resets %d, result %+v, meta %v, %v", db.resets, res, db.meta, err)
 	}
 	// A first start has nothing to throw away.
 	first := newDB(raw("e", "one"))
-	if _, err := runner(first).Run(ctx); err != nil || first.resets != 0 || first.meta[metaVersion] != "3" {
+	if _, err := runner(first).Run(ctx); err != nil || first.resets != 0 || first.meta[metaVersion] != "4" {
 		t.Errorf("first start: resets %d, meta %v", first.resets, first.meta)
 	}
 }
@@ -264,5 +274,49 @@ func TestRebuildTellsReadersWhileItRuns(t *testing.T) {
 	}
 	if len(db.flags) < 2 || !db.flags[0] || db.flags[len(db.flags)-1] {
 		t.Errorf("flag calls %v, want on first and off last", db.flags)
+	}
+}
+
+func TestPinsGiveAnISINWhereTheBrokerGivesNone(t *testing.T) {
+	db := newDB(raw("e", "held"))
+	r := runner(db)
+	r.SetPins([]Pin{
+		{Connection: "c", Ticker: "acme", Market: "US", ISIN: "US0000000001"},
+		{Connection: "other", Ticker: "ACME", Market: "DE", ISIN: "DE0000000009"},
+		{Connection: "c", Ticker: "WRLD", ISIN: "IE0000000008"},
+	})
+	if _, err := r.Run(ctx); err != nil || len(db.applied) != 1 {
+		t.Fatalf("%v, %d applied", err, len(db.applied))
+	}
+	recs := db.applied[0]
+	us, de, wrld := recs.Positions[0].Instrument, recs.Positions[1].Instrument, recs.Positions[2].Instrument
+	if us.ISIN != "US0000000001" || !us.Pinned || recs.Transactions[0].Instrument != us {
+		t.Errorf("the pinned share: %+v, its trade %+v", us, recs.Transactions[0].Instrument)
+	}
+	if de.ISIN != "" || de.Pinned {
+		t.Errorf("another market or another connection's pin was used: %+v", de)
+	}
+	if wrld.ISIN != "IE0000000002" || wrld.Pinned {
+		t.Errorf("the broker's own ISIN was replaced: %+v", wrld)
+	}
+}
+
+func TestChangedPinsRebuild(t *testing.T) {
+	db := newDB(raw("e", "one"))
+	db.meta[metaVersion] = "4"
+	r := runner(db)
+	pins := []Pin{{Connection: "c", Ticker: "ACME", ISIN: "US0000000001"}, {Connection: "c", Ticker: "WRLD", ISIN: "IE0000000002"}}
+	r.SetPins(pins)
+	if _, err := r.Run(ctx); err != nil || db.resets != 1 {
+		t.Fatalf("new pins: %d resets, %v", db.resets, err)
+	}
+	// The same pins, in another order: nothing to do.
+	r.SetPins([]Pin{pins[1], pins[0]})
+	if _, err := r.Run(ctx); err != nil || db.resets != 1 {
+		t.Errorf("same pins: %d resets, %v", db.resets, err)
+	}
+	r.SetPins(nil)
+	if _, err := r.Run(ctx); err != nil || db.resets != 2 || db.meta[metaVersion] != "4" {
+		t.Errorf("pins removed: %d resets, meta %v, %v", db.resets, db.meta, err)
 	}
 }

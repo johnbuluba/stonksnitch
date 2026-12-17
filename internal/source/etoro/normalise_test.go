@@ -171,3 +171,29 @@ func TestNormaliseMissingValueFailsTheDocument(t *testing.T) {
 		}
 	}
 }
+
+func TestNormaliseDescribesInstruments(t *testing.T) {
+	cases := map[model.Instrument]model.InstrumentRef{
+		{Symbol: "ACME", Name: "Acme", Type: "Stocks"}:  {Ticker: "ACME", Market: "US", Name: "Acme", Kind: model.Stock},
+		{Symbol: "VOD.L", Name: "Voda", Type: "Stocks"}: {Ticker: "VOD", Market: "GB", Name: "Voda", Kind: model.Stock},
+		{Symbol: "01211.HK", Type: "Stocks"}:            {Ticker: "01211", Market: "HK", Kind: model.Stock},
+		{Symbol: "BRK.B", Type: "Stocks"}:               {Ticker: "BRK.B", Market: "US", Kind: model.Stock},
+		{Symbol: "IS0D.DE", Type: "ETF"}:                {Ticker: "IS0D", Market: "DE", Kind: model.ETF},
+		{Symbol: "BTC", Type: "Crypto"}:                 {Ticker: "BTC", Market: "CRYPTO", Kind: model.Crypto},
+		{Symbol: "#9999"}:                               {},
+	}
+	for in, want := range cases {
+		if got := instrumentOf(in); got != want {
+			t.Errorf("instrumentOf(%q) = %+v, want %+v", in.Symbol, got, want)
+		}
+	}
+	// A contract on a share is the share, held as a contract.
+	recs := norm(t, "portfolio", portfolioBody)
+	cfd := recs.Positions[2]
+	if cfd.Form != model.FormContract || cfd.AssetClass != model.CFD || cfd.Instrument.Kind != model.Stock || cfd.Instrument.Ticker != "ACME" {
+		t.Errorf("contract %+v", cfd)
+	}
+	if recs.Positions[0].Form != model.FormAsset || recs.Positions[0].Instrument.Ticker != "ACME" {
+		t.Errorf("share %+v", recs.Positions[0])
+	}
+}
