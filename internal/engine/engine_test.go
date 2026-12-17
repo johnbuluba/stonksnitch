@@ -104,6 +104,18 @@ func (d *fakeDB) LastRun(_ context.Context, conn string) (*store.Run, error) {
 	return nil, nil
 }
 
+func (d *fakeDB) LastFinishedRun(_ context.Context, conn string) (*store.Run, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := len(d.runs) - 1; i >= 0; i-- {
+		if d.runs[i].Connection == conn && d.runs[i].OK != nil {
+			c := *d.runs[i]
+			return &c, nil
+		}
+	}
+	return nil, nil
+}
+
 func (d *fakeDB) LastOK(_ context.Context, conn string) (*time.Time, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -573,5 +585,28 @@ func TestBackgroundSyncsAreWaitedFor(t *testing.T) {
 	}
 	if len(h.db.finished) != 1 || h.db.finished[0].class != "unavailable" {
 		t.Errorf("the interrupted run was not recorded: %+v", h.db.finished)
+	}
+}
+
+// During a retry a failing connection must keep reading as failing.
+func TestFailureClassIsKeptWhileARetryRuns(t *testing.T) {
+	h := newHarness(t, conn("a"))
+	h.db.addRun("a", time.Now().UTC(), time.Hour, false, "auth")
+	entered, release := make(chan struct{}), make(chan struct{})
+	onCollect(t, "a", func(context.Context, source.Connection, time.Time, source.RawStore) error {
+		close(entered)
+		<-release
+		return nil
+	})
+	h.eng.SyncInBackground(bg, "a")
+	<-entered
+	sts, err := h.eng.Statuses(bg)
+	if err != nil || !sts[0].Running || sts[0].ErrorClass != "auth" {
+		t.Errorf("while retrying: running %v, class %q, %v", sts[0].Running, sts[0].ErrorClass, err)
+	}
+	close(release)
+	h.eng.Wait(5 * time.Second)
+	if sts, _ := h.eng.Statuses(bg); sts[0].ErrorClass != "" {
+		t.Errorf("after a good run: class %q", sts[0].ErrorClass)
 	}
 }

@@ -51,6 +51,7 @@ type DB interface {
 	Meta(ctx context.Context, key string) (string, error)
 	SetMeta(ctx context.Context, key, value string) error
 	ResetDerived(ctx context.Context) error
+	SetRebuilding(ctx context.Context, on bool) error
 }
 
 // Runner normalises what is pending. One run at a time.
@@ -91,7 +92,7 @@ func (r *Runner) run(ctx context.Context, reset bool) (Result, error) {
 	}
 	defer unlock()
 	if reset {
-		if err := r.db.ResetDerived(ctx); err != nil {
+		if err := r.reset(ctx); err != nil {
 			return Result{}, err
 		}
 		r.log.Info("derived data emptied; reading every stored document again")
@@ -99,6 +100,14 @@ func (r *Runner) run(ctx context.Context, reset bool) (Result, error) {
 	if err := r.ensureVersion(ctx); err != nil {
 		return Result{}, err
 	}
+	// Whatever happens below, readers are told when the data is whole
+	// again; if the run stops early the flag stays and the next run
+	// clears it.
+	defer func() {
+		if ctx.Err() == nil {
+			_ = r.db.SetRebuilding(context.WithoutCancel(ctx), false)
+		}
+	}()
 	var res Result
 	instruments := map[string]map[string]model.Instrument{}
 	for {
@@ -145,6 +154,15 @@ func (r *Runner) run(ctx context.Context, reset bool) (Result, error) {
 // stored document.
 func (r *Runner) Rebuild(ctx context.Context) (Result, error) { return r.run(ctx, true) }
 
+// reset empties the derived data and tells readers that what they see is
+// incomplete until it has been made again.
+func (r *Runner) reset(ctx context.Context) error {
+	if err := r.db.SetRebuilding(ctx, true); err != nil {
+		return err
+	}
+	return r.db.ResetDerived(ctx)
+}
+
 // ensureVersion empties the derived data when it was made by another
 // version of the mappings.
 func (r *Runner) ensureVersion(ctx context.Context) error {
@@ -158,7 +176,7 @@ func (r *Runner) ensureVersion(ctx context.Context) error {
 	}
 	if stored != "" {
 		r.log.Info("the mappings changed; rebuilding the derived data", "from", stored, "to", current)
-		if err := r.db.ResetDerived(ctx); err != nil {
+		if err := r.reset(ctx); err != nil {
 			return err
 		}
 	}

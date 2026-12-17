@@ -67,6 +67,13 @@
         "patch"
       ],
       "automerge": true
+    },
+    {
+      "description": "Go modules are reviewed by a person: this service holds broker keys",
+      "matchManagers": [
+        "gomod"
+      ],
+      "automerge": false
     }
   ],
   "automergeStrategy": "squash"

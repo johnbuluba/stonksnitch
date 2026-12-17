@@ -64,6 +64,7 @@ type fakeDB struct {
 	applyErr error
 	down     bool
 	locked   bool
+	flags    []bool // every SetRebuilding call
 }
 
 func newDB(docs ...store.RawDocument) *fakeDB {
@@ -130,6 +131,10 @@ func (d *fakeDB) HadHoldings(context.Context, string, string, time.Time, int) (b
 }
 func (d *fakeDB) Meta(_ context.Context, k string) (string, error) { return d.meta[k], nil }
 func (d *fakeDB) SetMeta(_ context.Context, k, v string) error     { d.meta[k] = v; return nil }
+func (d *fakeDB) SetRebuilding(_ context.Context, on bool) error {
+	d.flags = append(d.flags, on)
+	return nil
+}
 func (d *fakeDB) ResetDerived(context.Context) error {
 	d.resets++
 	d.done, d.applied, d.order = map[int64]string{}, nil, nil
@@ -249,5 +254,15 @@ func TestRebuildAndUnconfiguredConnection(t *testing.T) {
 	gone.docs[0].Connection = "removed"
 	if res, _ := runner(gone).Run(ctx); res.Failed != 1 || !strings.Contains(gone.done[1], "not configured") {
 		t.Errorf("document of a removed connection: %+v %v", res, gone.done)
+	}
+}
+
+func TestRebuildTellsReadersWhileItRuns(t *testing.T) {
+	db := newDB(raw("e", "one"))
+	if _, err := runner(db).Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(db.flags) < 2 || !db.flags[0] || db.flags[len(db.flags)-1] {
+		t.Errorf("flag calls %v, want on first and off last", db.flags)
 	}
 }

@@ -73,6 +73,20 @@ func TestDueTimes(t *testing.T) {
 	}
 }
 
+// A refused key is not retried every quarter of an hour.
+func TestRefusedKeyWaitsEvenOnAShortInterval(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	c := conn("a")
+	c.Interval = 15 * time.Minute
+	h := newHarness(t, c)
+	h.eng.now = func() time.Time { return now }
+	h.db.addRun("a", now, time.Hour, false, "auth")
+	sts, _ := h.eng.Statuses(bg)
+	if !sts[0].NextDue.After(now.Add(4 * time.Hour)) {
+		t.Errorf("next try at %v, want about six hours after the failure", sts[0].NextDue)
+	}
+}
+
 func TestShortIntervalCapsFailureRetry(t *testing.T) {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	c := conn("a")

@@ -110,6 +110,16 @@ func (a *app) engine(ctx context.Context) (*store.Store, *engine.Engine, error) 
 	if len(applied) > 0 {
 		a.log.Info("migrations applied", "count", len(applied), "names", fmt.Sprint(applied))
 	}
+	if role := a.cfg.Database.ReadRole; role != "" {
+		switch granted, err := st.GrantRead(ctx, role); {
+		case err != nil:
+			a.log.Warn("read access for the dashboard role not granted", "role", role, "err", err)
+		case !granted:
+			a.log.Warn("the dashboard role does not exist yet; read access is granted at the next start", "role", role)
+		default:
+			a.log.Info("read access to the normalised data granted", "role", role)
+		}
+	}
 	source.Version = version
 	redact := logging.NewRedactor(a.cfg.SecretValues()...)
 	return st, engine.New(st, a.cfg.Connections, redact, a.log), nil

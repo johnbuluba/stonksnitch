@@ -335,3 +335,46 @@ func (s *Store) LatestRateDay(ctx context.Context) (time.Time, error) {
 	}
 	return day.UTC(), nil
 }
+
+// readable is what a read-only role may see: the normalised data, never the
+// raw broker answers.
+var readable = []string{"portfolio_daily", "snapshot_days", "position_snapshots", "cash_snapshots", "account_totals", "transactions", "instruments", "fx_rates"}
+
+// GrantRead lets an existing database role read the normalised data, for a
+// dashboard. It reports false when the role does not exist.
+func (s *Store) GrantRead(ctx context.Context, role string) (bool, error) {
+	var exists bool
+	if err := s.db.NewRaw(`SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ?)`, role).Scan(ctx, &exists); err != nil {
+		return false, fmt.Errorf("store: grant read: %w", err)
+	}
+	if !exists {
+		return false, nil
+	}
+	for _, table := range readable {
+		if _, err := s.db.ExecContext(ctx, `GRANT SELECT ON ? TO ?`, bun.Ident(table), bun.Ident(role)); err != nil {
+			return false, fmt.Errorf("store: grant read on %s: %w", table, err)
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, `GRANT USAGE ON SCHEMA public TO ?`, bun.Ident(role)); err != nil {
+		return false, fmt.Errorf("store: grant read: %w", err)
+	}
+	return true, nil
+}
+
+const metaRebuilding = "rebuilding"
+
+// SetRebuilding notes that the derived data is being made again.
+func (s *Store) SetRebuilding(ctx context.Context, on bool) error {
+	value := ""
+	if on {
+		value = "1"
+	}
+	return s.SetMeta(ctx, metaRebuilding, value)
+}
+
+// Rebuilding reports whether the derived data is being made again, in which
+// case what is read from it is incomplete.
+func (s *Store) Rebuilding(ctx context.Context) (bool, error) {
+	value, err := s.Meta(ctx, metaRebuilding)
+	return value != "", err
+}

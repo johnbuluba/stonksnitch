@@ -30,7 +30,12 @@ type Data interface {
 	ValueHistory(ctx context.Context, from, to time.Time) ([]store.ValueRow, error)
 	Transactions(ctx context.Context, f store.TransactionFilter) ([]store.TransactionRow, error)
 	NormaliseStats(ctx context.Context) (map[string]store.NormaliseStat, error)
+	Rebuilding(ctx context.Context) (bool, error)
 }
+
+// rebuildingHeader is set on data answers given while the derived data is
+// being made again and is therefore incomplete.
+const rebuildingHeader = "X-Stonksnitch-Rebuilding"
 
 const (
 	// sessionCookie holds the token of a browser that logged in.
@@ -61,6 +66,9 @@ func dayParam(r *http.Request, name string) (*time.Time, error) {
 // made from the JSON, so the two cannot disagree: one column per JSON
 // field, in the order of the row type, with empty cells for null.
 func (s *server) writeRows(w http.ResponseWriter, r *http.Request, rows any) {
+	if on, err := s.Data.Rebuilding(r.Context()); err == nil && on {
+		w.Header().Set(rebuildingHeader, "true")
+	}
 	format := r.URL.Query().Get("format")
 	if format == "" || format == "json" {
 		writeJSON(w, http.StatusOK, rows)
@@ -285,6 +293,8 @@ type pageOverview struct {
 	// Unpriced is set when some holdings are missing from the euro
 	// figures because their currency has no ECB rate.
 	Unpriced int
+	// Rebuilding is set while the figures are being made again.
+	Rebuilding bool
 }
 
 type pageAccount struct {
@@ -300,6 +310,7 @@ func (s *server) pageOverview(ctx context.Context) (*pageOverview, error) {
 		return nil, err
 	}
 	out := &pageOverview{}
+	out.Rebuilding, _ = s.Data.Rebuilding(ctx)
 	sum := decimal.Zero
 	for _, r := range rows {
 		a := pageAccount{Connection: r.Connection, Account: r.Account, AsOf: r.Day, Positions: r.Positions,

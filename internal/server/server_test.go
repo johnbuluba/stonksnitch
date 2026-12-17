@@ -83,15 +83,18 @@ func (f *fakeRaw) RawBytes(_ context.Context, connection string) (int64, error) 
 }
 
 type fakeData struct {
-	overview []store.OverviewRow
-	stats    map[string]store.NormaliseStat
-	filter   store.TransactionFilter
-	from, to time.Time
+	rebuilding    bool
+	overviewCalls int
+	overview      []store.OverviewRow
+	stats         map[string]store.NormaliseStat
+	filter        store.TransactionFilter
+	from, to      time.Time
 }
 
 func sp(s string) *string { return &s }
 
 func (d *fakeData) Overview(context.Context, *time.Time) ([]store.OverviewRow, error) {
+	d.overviewCalls++
 	return d.overview, nil
 }
 func (d *fakeData) Positions(context.Context, *time.Time) ([]store.PositionRow, error) {
@@ -113,6 +116,7 @@ func (d *fakeData) Transactions(_ context.Context, f store.TransactionFilter) ([
 	d.filter = f
 	return []store.TransactionRow{{Time: "2026-12-18T15:00:00Z", Connection: "ibkr", ExternalID: "1", Type: "BUY", Copied: true}}, nil
 }
+func (d *fakeData) Rebuilding(context.Context) (bool, error) { return d.rebuilding, nil }
 func (d *fakeData) NormaliseStats(context.Context) (map[string]store.NormaliseStat, error) {
 	return d.stats, nil
 }
@@ -887,5 +891,31 @@ func TestCSVCellsCannotBecomeFormulas(t *testing.T) {
 		if got := csvCell(in); got != want {
 			t.Errorf("csvCell(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRebuildingIsSaid(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
+	f.data.overview = overviewRows()
+	if h := f.do("GET", "/api/v1/positions", readToken).Header().Get("X-Stonksnitch-Rebuilding"); h != "" {
+		t.Errorf("header %q although nothing is being rebuilt", h)
+	}
+	f.data.rebuilding = true
+	if h := f.do("GET", "/api/v1/positions", readToken).Header().Get("X-Stonksnitch-Rebuilding"); h != "true" {
+		t.Errorf("header %q during a rebuild", h)
+	}
+	if !strings.Contains(getWithCookie(f, "/", cookieFor(readToken)).Body.String(), "being rebuilt") {
+		t.Error("the page does not say the figures are being rebuilt")
+	}
+}
+
+func TestScrapesDoNotRunTheOverviewEveryTime(t *testing.T) {
+	f := newFixture(t, readToken, adminToken)
+	f.data.overview = overviewRows()
+	for i := 0; i < 5; i++ {
+		metricsBody(f)
+	}
+	if f.data.overviewCalls != 1 {
+		t.Errorf("%d overview queries for 5 scrapes in a row", f.data.overviewCalls)
 	}
 }

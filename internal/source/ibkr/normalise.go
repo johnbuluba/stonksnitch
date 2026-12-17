@@ -149,7 +149,7 @@ func statement(st element, recs *model.Records) error {
 		day, err = flexDay(positions[0].attr("reportDate"))
 	}
 	if err != nil && (hasPositions || hasCash) {
-		return fmt.Errorf("statement of %s has no usable date", account)
+		return fmt.Errorf("the statement has no usable date")
 	}
 
 	computed, haveBase := decimal.Zero, false

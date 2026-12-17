@@ -147,3 +147,23 @@ func (s *Store) ConsecutiveFailures(ctx context.Context, connection string) (int
 	}
 	return n, nil
 }
+
+// LastFinishedRun returns a connection's most recent run that has ended,
+// or nil.
+func (s *Store) LastFinishedRun(ctx context.Context, connection string) (*Run, error) {
+	var row runRow
+	err := s.db.NewRaw(`
+		SELECT id, connection, started_at, ended_at, ok, documents_new, documents_seen, error_class, error
+		FROM runs WHERE connection = ? AND ok IS NOT NULL ORDER BY id DESC LIMIT 1`, connection).Scan(ctx, &row)
+	if noRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: last finished run: %w", err)
+	}
+	return &Run{
+		ID: row.ID, Connection: row.Connection, StartedAt: row.StartedAt.UTC(), EndedAt: utcPtr(row.EndedAt),
+		OK: row.OK, DocumentsNew: row.DocumentsNew, DocumentsSeen: row.DocumentsSeen,
+		ErrorClass: row.ErrorClass, Error: row.Error,
+	}, nil
+}

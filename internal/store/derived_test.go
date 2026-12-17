@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"github.com/uptrace/bun"
 
 	"github.com/johnbuluba/stonksnitch/internal/model"
 )
@@ -274,5 +275,39 @@ func TestHadHoldingsLooksAtRecentDaysOnly(t *testing.T) {
 		if got, err := s.HadHoldings(ctx, "c", "a", tc.on, 2); err != nil || got != tc.want {
 			t.Errorf("HadHoldings on %s = %v, %v; want %v", tc.on.Format(time.DateOnly), got, err, tc.want)
 		}
+	}
+}
+
+func TestGrantReadAndRebuildingFlag(t *testing.T) {
+	s := testStore(t)
+	if ok, err := s.GrantRead(ctx, "no_such_role_here"); err != nil || ok {
+		t.Errorf("missing role: %v, %v", ok, err)
+	}
+	role := "reader_" + time.Now().Format("150405.000000")[7:]
+	if _, err := s.db.ExecContext(ctx, `CREATE ROLE ?`, bun.Ident(role)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.db.ExecContext(ctx, `DROP OWNED BY ?`, bun.Ident(role))
+		_, _ = s.db.ExecContext(ctx, `DROP ROLE ?`, bun.Ident(role))
+	})
+	if ok, err := s.GrantRead(ctx, role); err != nil || !ok {
+		t.Fatalf("GrantRead: %v, %v", ok, err)
+	}
+	var view, raw bool
+	_ = s.db.NewRaw(`SELECT has_table_privilege(?, 'portfolio_daily', 'SELECT'), has_table_privilege(?, 'raw_documents', 'SELECT')`, role, role).Scan(ctx, &view, &raw)
+	if !view || raw {
+		t.Errorf("the role can read the view: %v; the raw answers: %v", view, raw)
+	}
+	if on, _ := s.Rebuilding(ctx); on {
+		t.Error("rebuilding before anything")
+	}
+	_ = s.SetRebuilding(ctx, true)
+	if on, _ := s.Rebuilding(ctx); !on {
+		t.Error("flag not set")
+	}
+	_ = s.SetRebuilding(ctx, false)
+	if on, _ := s.Rebuilding(ctx); on {
+		t.Error("flag not cleared")
 	}
 }

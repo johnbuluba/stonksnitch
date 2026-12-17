@@ -39,8 +39,7 @@ func Open(ctx context.Context, cfg config.DatabaseConfig) (*Store, error) {
 	sqldb.SetMaxIdleConns(cfg.MaxIdleConns)
 	sqldb.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 
-	db := bun.NewDB(sqldb, pgdialect.New())
-	db.AddQueryHook(&queryLog{slow: cfg.SlowQuery})
+	db := bun.NewDB(sqldb, pgdialect.New()).WithQueryHook(&queryLog{slow: cfg.SlowQuery})
 	if err := pingUntil(ctx, db.PingContext, cfg.ConnectWait, time.Second); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: connect: %w", err)

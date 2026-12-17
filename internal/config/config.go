@@ -74,6 +74,9 @@ type DatabaseConfig struct {
 	ConnectWait time.Duration `koanf:"connect_wait"`
 	// SlowQuery is the duration from which a statement is logged as slow.
 	SlowQuery time.Duration `koanf:"slow_query"`
+	// ReadRole names an existing database role that is given read access
+	// to the normalised data at start, for a dashboard. Empty: none.
+	ReadRole string `koanf:"read_role"`
 }
 
 // APIConfig holds the bearer tokens of the HTTP API. An empty token is not
@@ -233,10 +236,10 @@ func (c *Config) resolveSecrets(environ map[string]string) {
 			variable := conn.SecretEnv[name]
 			// Pasted keys often end in a newline.
 			value := strings.TrimSpace(environ[variable])
-			switch {
-			case value == "":
+			switch value {
+			case "":
 				conn.setProblem(fmt.Sprintf("secret %s: environment variable %s is not set", name, variable))
-			case value == Placeholder:
+			case Placeholder:
 				conn.setProblem(fmt.Sprintf("secret %s: environment variable %s still has the placeholder value", name, variable))
 			default:
 				conn.Secrets[name] = value

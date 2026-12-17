@@ -53,6 +53,7 @@
 {{end}}
 {{if .Overview}}
 <h2>Accounts</h2>
+{{if .Overview.Rebuilding}}<p class="warn">The figures are being rebuilt from the stored broker answers and are incomplete for a moment.</p>{{end}}
 {{if .Overview.Rows}}
 <table>
 <thead><tr><th>Account</th><th>Positions</th><th>Cash</th><th>Total (EUR)</th><th>Broker's total (EUR)</th><th>Difference</th><th>As of</th></tr></thead>

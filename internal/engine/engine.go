@@ -26,6 +26,7 @@ type DB interface {
 	FinishRun(ctx context.Context, id int64, ok bool, docsNew, docsSeen int, errClass, errText string) error
 	CloseOpenRuns(ctx context.Context, errText string) (int, error)
 	LastRun(ctx context.Context, connection string) (*store.Run, error)
+	LastFinishedRun(ctx context.Context, connection string) (*store.Run, error)
 	LastOK(ctx context.Context, connection string) (*time.Time, error)
 	AddRaw(ctx context.Context, runID int64, doc store.RawDocument) (id int64, isNew bool, err error)
 	HasRaw(ctx context.Context, connection, endpoint string, periodStart, periodEnd time.Time) (bool, error)
@@ -108,6 +109,9 @@ const (
 	// failureRetry is how soon a failed connection is tried again, unless
 	// its interval is shorter or the failure will not go away by itself.
 	failureRetry = 30 * time.Minute
+	// persistentRetry is the least wait after a refused key or a wrong
+	// setting, however short the interval.
+	persistentRetry = 6 * time.Hour
 )
 
 // New builds an engine. A connection that cannot be used (not configured,
@@ -456,6 +460,20 @@ func (e *Engine) Statuses(ctx context.Context) ([]Status, error) {
 			// A run that is neither finished nor running here never had
 			// its end recorded: that is a failure, not a success.
 			st.ErrorClass = string(source.ClassInternal)
+		case st.LastRun.OK == nil:
+			// A retry is running: until it ends, the connection is in
+			// the state its last finished run left it in. Otherwise a
+			// failing connection would look healthy during every retry.
+			prev, err := e.db.LastFinishedRun(ctx, name)
+			if err != nil {
+				return nil, err
+			}
+			if prev != nil && prev.OK != nil && !*prev.OK {
+				st.ErrorClass = prev.ErrorClass
+				if st.ErrorClass == "" {
+					st.ErrorClass = string(source.ClassInternal)
+				}
+			}
 		}
 		if c.problem == "" {
 			due := nextDue(st.LastRun, c.cfg.Interval, e.now())
@@ -480,6 +498,9 @@ func nextDue(last *store.Run, interval time.Duration, now time.Time) time.Time {
 	persistent := last.ErrorClass == string(source.ClassAuth) || last.ErrorClass == string(source.ClassConfig)
 	if failed && !persistent && failureRetry < wait {
 		wait = failureRetry
+	}
+	if failed && persistent && wait < persistentRetry {
+		wait = persistentRetry
 	}
 	return last.StartedAt.Add(wait)
 }

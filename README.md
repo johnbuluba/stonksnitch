@@ -141,6 +141,7 @@ name.
 | `database.url` | — | PostgreSQL URL; required |
 | `database.connect_wait` | `60s` | how long to wait for the database at start |
 | `database.slow_query` | `500ms` | statements slower than this are logged as warnings |
+| `database.read_role` | — | an existing database role that is given read access to the normalised data at start (for a dashboard); never to the raw answers |
 | `api.read_token` | — | bearer token for reading |
 | `api.admin_token` | — | bearer token for triggering syncs and reading raw answers |
 
@@ -283,6 +284,18 @@ has eight alerts built on them: key problem, key expiring, sync failing,
 sync stale, scheduler stuck, service down, answers that cannot be read, and
 a reconciliation that is off. The chart installs them with
 `prometheusRule.enabled`; without the chart, load the file with `rule_files:`.
+
+### Dashboards
+
+The view `portfolio_daily` (`day, connection, account_id, total_eur,
+source`) is what the value-history endpoint serves; a Grafana PostgreSQL
+data source can chart it directly. Create a login role for the dashboard
+and name it in `database.read_role`: it can then read the view and the
+normalised tables, not the stored broker answers.
+
+While the normalised data is being rebuilt (after an upgrade that changes
+the mappings, or `normalise --rebuild`), data answers carry the header
+`X-Stonksnitch-Rebuilding: true` and the page says so.
 
 ## Logging
 

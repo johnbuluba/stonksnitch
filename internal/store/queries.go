@@ -182,32 +182,12 @@ type ValueRow struct {
 // the broker's own figure.
 func (s *Store) ValueHistory(ctx context.Context, from, to time.Time) ([]ValueRow, error) {
 	rows := []ValueRow{}
-	err := s.db.NewRaw(`WITH totals AS (
-			SELECT DISTINCT ON (connection, account_id, day) connection, account_id, day, currency,
-				coalesce(broker_total, computed_total) AS total, (broker_total IS NOT NULL) AS from_broker
-			FROM account_totals
-			WHERE coalesce(broker_total, computed_total) IS NOT NULL AND day BETWEEN ?::date AND ?::date
-			ORDER BY connection, account_id, day, (broker_total IS NULL), currency),
-		snaps AS (
-			-- Every day holdings were read for: an account that held nothing
-			-- is worth 0, one with anything unpriced is not known.
-			SELECT sd.connection, sd.account_id, sd.day,
-				CASE WHEN count(x.day) = count(x.value) THEN coalesce(sum(x.value), 0) END AS value
-			FROM snapshot_days sd LEFT JOIN (
-				SELECT ps.connection, ps.account_id, ps.day, `+eur("ps.equity", "ps.currency", "ps.day")+` AS value FROM position_snapshots ps
-				UNION ALL
-				SELECT cs.connection, cs.account_id, cs.day, `+eur("cs.amount", "cs.currency", "cs.day")+` FROM cash_snapshots cs) x
-				ON x.connection = sd.connection AND x.account_id = sd.account_id AND x.day = sd.day
-			WHERE sd.day BETWEEN ?::date AND ?::date GROUP BY 1, 2, 3)
-		SELECT j.day::text AS day, j.connection, j.account_id,
-			round(coalesce(`+eur("j.total", "j.currency", "j.day")+`, j.snapshot_value), 2)::text AS total_eur,
-			CASE WHEN j.from_broker THEN 'broker' WHEN j.total IS NOT NULL THEN 'computed' ELSE 'snapshot' END AS source
-		FROM (
-			SELECT coalesce(t.connection, s.connection) AS connection, coalesce(t.account_id, s.account_id) AS account_id,
-				coalesce(t.day, s.day) AS day, t.currency, t.total, t.from_broker, s.value AS snapshot_value
-			FROM totals t FULL JOIN snaps s
-				ON s.connection = t.connection AND s.account_id = t.account_id AND s.day = t.day) j
-		ORDER BY j.day, j.connection, j.account_id`, dayArg(from), dayArg(to), dayArg(from), dayArg(to)).Scan(ctx, &rows)
+	// The view portfolio_daily holds the logic, so that a dashboard reading
+	// the database sees the same figures as this endpoint.
+	err := s.db.NewRaw(`
+		SELECT day::text AS day, connection, account_id, total_eur::text AS total_eur, source
+		FROM portfolio_daily WHERE day BETWEEN ?::date AND ?::date
+		ORDER BY day, connection, account_id`, dayArg(from), dayArg(to)).Scan(ctx, &rows)
 	if err != nil {
 		return nil, fmt.Errorf("store: value history: %w", err)
 	}

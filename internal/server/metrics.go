@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -18,7 +19,12 @@ import (
 //
 // Label values are connection names, kinds, classes and the like only:
 // never account ids, symbols or raw request paths.
+// overviewEvery is how often the reconciliation gauge is refreshed.
+const overviewEvery = time.Minute
+
 type Metrics struct {
+	dataMu          sync.Mutex
+	dataAt          time.Time
 	normaliseErrors *prometheus.GaugeVec
 	unknownRows     *prometheus.GaugeVec
 	reconciliation  *prometheus.GaugeVec
@@ -172,6 +178,17 @@ func (m *Metrics) setData(ctx context.Context, data Data) {
 			m.normaliseErrors.WithLabelValues(conn).Set(float64(st.Errors))
 			m.unknownRows.WithLabelValues(conn).Set(float64(st.Unknown))
 		}
+	}
+	// The overview is a heavier query than a scrape deserves every few
+	// seconds: its figures change with a sync, not by the second.
+	m.dataMu.Lock()
+	fresh := time.Since(m.dataAt) < overviewEvery
+	if !fresh {
+		m.dataAt = time.Now()
+	}
+	m.dataMu.Unlock()
+	if fresh {
+		return
 	}
 	if rows, err := data.Overview(ctx, nil); err == nil {
 		// One figure per connection, the account that is furthest off:
