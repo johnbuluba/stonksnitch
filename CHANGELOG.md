@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/johnbuluba/stonksnitch/compare/v0.8.0...v0.9.0) (2026-12-17)
+
+
+### Features
+
+* signed releases with build provenance and an SBOM ([16544cb](https://github.com/johnbuluba/stonksnitch/commit/16544cb1afaaad3cdc00a9d9977153f513db607d))
+
 ## [0.8.0](https://github.com/johnbuluba/stonksnitch/compare/v0.7.0...v0.8.0) (2026-12-17)
 
 
