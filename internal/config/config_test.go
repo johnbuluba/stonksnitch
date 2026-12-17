@@ -155,3 +155,24 @@ func TestRedacted(t *testing.T) {
 		}
 	}
 }
+
+// Kubernetes injects <SERVICE>_SERVICE_HOST, <SERVICE>_PORT, … into every pod
+// of the namespace; with a Service named stonksnitch they carry our prefix.
+func TestUnknownEnvIsIgnored(t *testing.T) {
+	cfg, err := load(t, oneConn, dbEnv,
+		"STONKSNITCH_SERVICE_HOST=10.0.0.1",
+		"STONKSNITCH_PORT=tcp://10.0.0.1:8080",
+		"STONKSNITCH_PORT_8080_TCP_ADDR=10.0.0.1",
+		"STONKSNITCH_TEST_DATABASE_URL=postgres://x",
+		"STONKSNITCH_LOG__LEVEL=warn")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Log.Level != "warn" {
+		t.Errorf("known variable not applied: level %q", cfg.Log.Level)
+	}
+	want := []string{"STONKSNITCH_PORT", "STONKSNITCH_PORT_8080_TCP_ADDR", "STONKSNITCH_SERVICE_HOST", "STONKSNITCH_TEST_DATABASE_URL"}
+	if fmt.Sprint(cfg.IgnoredEnv) != fmt.Sprint(want) {
+		t.Errorf("IgnoredEnv = %v, want %v", cfg.IgnoredEnv, want)
+	}
+}

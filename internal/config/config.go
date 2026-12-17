@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -44,6 +45,12 @@ type Config struct {
 	Database     DatabaseConfig `koanf:"database"`
 	API          APIConfig      `koanf:"api"`
 	Connections  []Connection   `koanf:"connections"`
+
+	// IgnoredEnv lists the environment variables that carry the prefix but
+	// name no setting. They are ignored, not an error: Kubernetes injects
+	// STONKSNITCH_SERVICE_HOST, STONKSNITCH_PORT and the like into every
+	// pod next to a Service called stonksnitch.
+	IgnoredEnv []string `koanf:"-"`
 }
 
 // LogConfig selects what is logged and how.
@@ -127,10 +134,24 @@ func Load(opts Options) (*Config, error) {
 			return nil, fmt.Errorf("config: file %s: %w", opts.File, err)
 		}
 	}
+	// Every setting has a default (possibly empty), so the keys loaded so
+	// far are exactly the settings the environment may override.
+	known := map[string]bool{}
+	for _, key := range k.Keys() {
+		known[key] = true
+	}
+	var ignored []string
 	if err := k.Load(env.Provider(".", env.Opt{
-		Prefix:        EnvPrefix,
-		TransformFunc: envKey,
-		EnvironFunc:   opts.Environ,
+		Prefix: EnvPrefix,
+		TransformFunc: func(name, value string) (string, any) {
+			key, v := envKey(name, value)
+			if key != "" && !known[key] {
+				ignored = append(ignored, name)
+				return "", nil
+			}
+			return key, v
+		},
+		EnvironFunc: opts.Environ,
 	}), nil); err != nil {
 		return nil, fmt.Errorf("config: environment: %w", err)
 	}
@@ -150,6 +171,8 @@ func Load(opts Options) (*Config, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 
+	sort.Strings(ignored)
+	cfg.IgnoredEnv = ignored
 	cfg.resolveSecrets(environMap(opts.Environ()))
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -316,11 +339,6 @@ func sortedKeys(m map[string]string) []string {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	// insertion sort: the maps hold a handful of entries
-	for i := 1; i < len(keys); i++ {
-		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
-			keys[j], keys[j-1] = keys[j-1], keys[j]
-		}
-	}
+	sort.Strings(keys)
 	return keys
 }
