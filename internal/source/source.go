@@ -250,6 +250,17 @@ type Stored struct {
 type Env struct {
 	// Instrument looks up what the broker said about an instrument id.
 	Instrument func(id string) (model.Instrument, bool)
+	// InstrumentBySymbol looks the same up by the broker's symbol, in
+	// upper case. It may be nil.
+	InstrumentBySymbol func(symbol string) (model.Instrument, bool)
+}
+
+// Importer is implemented by a source that can also read a file its broker
+// lets the owner download, for what the broker's interface does not give.
+type Importer interface {
+	// Import checks that content is such a file and returns it as the
+	// document to store; Normalise is given it back like any other.
+	Import(filename string, content []byte) (RawDocument, error)
 }
 
 // Normaliser is implemented by a source that can turn its raw documents

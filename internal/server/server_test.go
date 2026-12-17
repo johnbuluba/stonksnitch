@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/johnbuluba/stonksnitch/internal/source"
 	"io"
 	"log/slog"
 	"net/http"
@@ -36,6 +37,9 @@ type fakeEngine struct {
 	err      error
 	panics   bool
 	synced   chan string
+	// What Import was given.
+	imported   map[string]bool
+	importedAs string
 }
 
 func (f *fakeEngine) Statuses(context.Context) ([]engine.Status, error) {
@@ -48,6 +52,27 @@ func (f *fakeEngine) Statuses(context.Context) ([]engine.Status, error) {
 }
 
 func (f *fakeEngine) SyncInBackground(_ context.Context, name string) { f.synced <- name }
+
+// Import accepts files that begin with "statement" for the connection
+// etoro; ibkr reads no files.
+func (f *fakeEngine) Import(_ context.Context, name, filename string, content []byte) (int64, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case name == "ibkr":
+		return 0, false, engine.ErrNoImport
+	case name != "etoro":
+		return 0, false, engine.ErrUnknownConnection
+	case !strings.HasPrefix(string(content), "statement"):
+		return 0, false, source.Classify(source.ClassBadResponse, errors.New("not an eToro account statement: no sheet"))
+	}
+	isNew := !f.imported[string(content)]
+	if f.imported == nil {
+		f.imported = map[string]bool{}
+	}
+	f.imported[string(content)], f.importedAs = true, filename
+	return 42, isNew, nil
+}
 
 type fakeRaw struct {
 	pingErr error
@@ -1005,5 +1030,52 @@ func TestPageShowsChangesHoldingsAndAllocation(t *testing.T) {
 	}
 	if strings.Contains(in, "30 days") {
 		t.Error("a 30-day change is shown although no account has one")
+	}
+}
+
+func TestStatementUpload(t *testing.T) {
+	f := newFixture(t, readToken, adminToken)
+	post := func(target, token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", target, strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		return rec
+	}
+	const path = "/api/v1/connections/etoro/statements"
+	if rec := post(path, "", "statement"); rec.Code != 401 {
+		t.Errorf("without a token: %d", rec.Code)
+	}
+	if rec := post(path, readToken, "statement"); rec.Code != 401 {
+		t.Errorf("with the read token: %d", rec.Code)
+	}
+	rec := post(path+"?filename=../../my%20statement.xlsx", adminToken, "statement 2026")
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"id":42`) || !strings.Contains(rec.Body.String(), `"new":true`) {
+		t.Errorf("upload: %d %s", rec.Code, rec.Body)
+	}
+	if f.eng.importedAs != "my statement.xlsx" {
+		t.Errorf("stored under the name %q", f.eng.importedAs)
+	}
+	if rec := post(path, adminToken, "statement 2026"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"new":false`) {
+		t.Errorf("the same file again: %d %s", rec.Code, rec.Body)
+	}
+	for target, want := range map[string]int{
+		"/api/v1/connections/nobody/statements": 404,
+		"/api/v1/connections/ibkr/statements":   400,
+	} {
+		if rec := post(target, adminToken, "statement"); rec.Code != want {
+			t.Errorf("%s: %d, want %d", target, rec.Code, want)
+		}
+	}
+	if rec := post(path, adminToken, "holiday photos"); rec.Code != 400 || !strings.Contains(rec.Body.String(), "not an eToro account statement") {
+		t.Errorf("another file: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post(path, adminToken, ""); rec.Code != 400 {
+		t.Errorf("an empty upload: %d", rec.Code)
+	}
+	if rec := post(path, adminToken, "statement"+strings.Repeat("x", maxUpload)); rec.Code != 413 {
+		t.Errorf("a file over the limit: %d", rec.Code)
 	}
 }

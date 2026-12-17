@@ -130,7 +130,7 @@ func TestNormaliseTradeHistory(t *testing.T) {
 	if open.ExternalID != "11:open" || open.Type != model.Buy || open.Amount.Decimal.String() != "-100" || open.Price.Decimal.String() != "20.69" || open.AssetClass != model.Stock {
 		t.Errorf("open %+v", open)
 	}
-	if cls.ExternalID != "11:close" || cls.Type != model.Sell || cls.Amount.Decimal.String() != "124.84" || cls.Fee.Decimal.String() != "0.5" ||
+	if cls.ExternalID != "11:close" || cls.Type != model.Sell || cls.Amount.Decimal.String() != "124.84" || cls.Fee.Valid ||
 		!cls.Time.Equal(time.Date(2026, 12, 8, 15, 45, 52, 617000000, time.UTC)) || cls.Copied {
 		t.Errorf("close %+v", cls)
 	}

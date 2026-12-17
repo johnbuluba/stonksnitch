@@ -52,6 +52,15 @@
 - **Secrets** come from the environment and are removed from logs by the
   log handler itself.
 
+## Files
+
+What a broker only gives as a download (eToro's account statement) enters
+through `source.Importer`: the module checks the file and returns it as a
+raw document, the engine stores it without a sync run, and `Normalise`
+gets it back like any other answer. Its transactions are marked
+`Supplementary`: they never replace a row the broker's interface reported
+under the same id. `internal/xlsx` reads the workbook, values only.
+
 ## Adding a broker
 
 One package under `internal/source/` that registers itself in `init()` and

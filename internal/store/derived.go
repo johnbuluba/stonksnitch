@@ -124,16 +124,17 @@ func (s *Store) ApplyRecords(ctx context.Context, connection string, rawID int64
 			}
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO transactions (connection, account_id, external_id, ts, type, broker_type, asset_class, symbol, isin, name,
-					quantity, price, currency, amount, fee, fee_currency, copied, raw_id, instrument_id)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?::numeric, ?, ?::numeric, ?::numeric, ?, ?, ?, ?)
+					quantity, price, currency, amount, fee, fee_currency, copied, raw_id, instrument_id, supplementary)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?::numeric, ?, ?::numeric, ?::numeric, ?, ?, ?, ?, ?)
 				ON CONFLICT (connection, account_id, external_id) DO UPDATE SET
 					ts = EXCLUDED.ts, type = EXCLUDED.type, broker_type = EXCLUDED.broker_type, asset_class = EXCLUDED.asset_class,
 					symbol = EXCLUDED.symbol, isin = EXCLUDED.isin, name = EXCLUDED.name, quantity = EXCLUDED.quantity,
 					price = EXCLUDED.price, currency = EXCLUDED.currency, amount = EXCLUDED.amount, fee = EXCLUDED.fee,
 					fee_currency = EXCLUDED.fee_currency, copied = EXCLUDED.copied, raw_id = EXCLUDED.raw_id,
-					instrument_id = EXCLUDED.instrument_id`,
+					instrument_id = EXCLUDED.instrument_id, supplementary = EXCLUDED.supplementary
+				WHERE NOT EXCLUDED.supplementary OR transactions.supplementary`,
 				connection, x.Account, x.ExternalID, x.Time.UTC(), x.Type, x.BrokerType, x.AssetClass, x.Symbol, x.ISIN, x.Name,
-				nnum(x.Quantity), nnum(x.Price), x.Currency, nnum(x.Amount), nnum(x.Fee), x.FeeCurrency, x.Copied, rawID, instrument); err != nil {
+				nnum(x.Quantity), nnum(x.Price), x.Currency, nnum(x.Amount), nnum(x.Fee), x.FeeCurrency, x.Copied, rawID, instrument, x.Supplementary); err != nil {
 				return fmt.Errorf("transaction %s: %w", x.ExternalID, err)
 			}
 		}

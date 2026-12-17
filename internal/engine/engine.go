@@ -71,7 +71,14 @@ type Hooks struct {
 	RunFinished func(conn, kind string, ok bool, class string, d time.Duration, docsNew int)
 	// Tick is called on every pass of the scheduler.
 	Tick func(now time.Time)
+	// Imported is called, in the background, after a file was stored for
+	// a connection.
+	Imported func(conn string)
 }
+
+// ErrNoImport is what Import answers for a broker whose module reads no
+// files.
+var ErrNoImport = errors.New("this broker has no files to import")
 
 type connection struct {
 	cfg        config.Connection
@@ -421,6 +428,43 @@ func collect(ctx context.Context, src source.Source, conn source.Connection, sin
 		}
 	}()
 	return src.Collect(ctx, conn, since, st)
+}
+
+// Import stores a file the owner downloaded from the broker (an account
+// statement) as a raw document of the connection, like an answer a sync
+// fetched, and has it read. It needs no key: a connection that cannot sync
+// can still be given a file. It returns the document's id and whether the
+// file was not stored before.
+func (e *Engine) Import(ctx context.Context, name, filename string, content []byte) (int64, bool, error) {
+	c, ok := e.byName[name]
+	if !ok {
+		return 0, false, ErrUnknownConnection
+	}
+	importer, ok := c.src.(source.Importer)
+	if !ok {
+		return 0, false, ErrNoImport
+	}
+	log := e.log.With("connection", name, "kind", c.cfg.Kind)
+	doc, err := importer.Import(filename, content)
+	if err != nil {
+		return 0, false, e.redact.Error(err)
+	}
+	id, isNew, err := e.db.AddRaw(ctx, 0, store.RawDocument{
+		Connection: name, Endpoint: doc.Endpoint, AccountID: doc.AccountID, ContentType: doc.ContentType,
+		PeriodStart: doc.PeriodStart, PeriodEnd: doc.PeriodEnd, Content: doc.Content, Meta: doc.Meta,
+	})
+	if err != nil {
+		return 0, false, source.Classify(source.ClassInternal, e.redact.Error(err))
+	}
+	log.Info("file imported", "raw_id", id, "endpoint", doc.Endpoint, "bytes", len(content), "new", isNew)
+	if imported := e.currentHooks().Imported; imported != nil {
+		e.background.Add(1)
+		go func() {
+			defer e.background.Done()
+			imported(name)
+		}()
+	}
+	return id, isNew, nil
 }
 
 // Statuses reports on every connection, in configuration order.

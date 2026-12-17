@@ -121,6 +121,10 @@ type Transaction struct {
 	Copied      bool // made through a copy
 	// Instrument says what was traded or paid on; empty for plain cash.
 	Instrument InstrumentRef
+	// Supplementary marks what comes from a statement file and not from
+	// the broker's own interface: where both speak of the same
+	// transaction, the interface's figures are kept.
+	Supplementary bool
 }
 
 // Forms of holding something.

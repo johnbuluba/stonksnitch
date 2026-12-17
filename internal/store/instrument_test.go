@@ -264,3 +264,14 @@ func TestResetDerivedEmptiesInstruments(t *testing.T) {
 		t.Errorf("%d rows left", n)
 	}
 }
+
+func TestInstrumentTakesEachDetailFromTheBestAliasThatHasIt(t *testing.T) {
+	s := testStore(t)
+	bare := model.InstrumentRef{Key: "sym:ACME", ISIN: "US0000000001", Ticker: "ACME", Market: "US"} // a statement: ISIN, nothing else
+	hold(t, s,
+		described{conn: "etoro", ref: ref("1001", "", "ACME", "US", model.Stock)},
+		described{conn: "etoro", ref: bare})
+	if got := shown(t, s); got != "US0000000001/ACME/US/name of 1001/STOCK" {
+		t.Errorf("instrument reads %s", got)
+	}
+}

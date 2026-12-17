@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -319,5 +320,51 @@ func TestGrantReadAndRebuildingFlag(t *testing.T) {
 	_ = s.SetRebuilding(ctx, false)
 	if on, _ := s.Rebuilding(ctx); on {
 		t.Error("flag not cleared")
+	}
+}
+
+func TestSupplementaryTransactionDoesNotReplaceTheBrokersOwn(t *testing.T) {
+	when := date(2026, 12, 1)
+	own := model.Transaction{Account: "a", ExternalID: "7:close", Time: when, Type: model.Sell, Currency: "USD", Amount: ndec("110"), Fee: ndec("1")}
+	extra := model.Transaction{Account: "a", ExternalID: "7:close", Time: when, Type: model.Sell, Currency: "USD", Amount: ndec("109"), Supplementary: true}
+	later := extra
+	later.Amount = ndec("108")
+	for name, order := range map[string][]model.Transaction{"own first": {own, extra}, "own last": {extra, own}, "own between": {extra, own, later}} {
+		s := testStore(t)
+		for i, x := range order {
+			if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", fmt.Sprint(i)), 1, model.Records{Transactions: []model.Transaction{x}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := count(t, s, "transactions", "amount = 110 AND fee = 1 AND NOT supplementary"); n != 1 {
+			t.Errorf("%s: the broker's own figures were replaced", name)
+		}
+	}
+	// Between two statements the later one counts.
+	s := testStore(t)
+	for i, x := range []model.Transaction{extra, later} {
+		if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", fmt.Sprint(i)), 1, model.Records{Transactions: []model.Transaction{x}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count(t, s, "transactions", "amount = 108 AND supplementary"); n != 1 {
+		t.Error("a later statement did not replace an earlier one")
+	}
+}
+
+func TestAddRawWithoutARun(t *testing.T) {
+	s := testStore(t)
+	id, isNew, err := s.AddRaw(ctx, 0, doc("c", "statement", []byte("uploaded")))
+	if err != nil || !isNew || id == 0 {
+		t.Fatalf("id %d, new %v, %v", id, isNew, err)
+	}
+	if _, again, err := s.AddRaw(ctx, 0, doc("c", "statement", []byte("uploaded"))); err != nil || again {
+		t.Errorf("the same file again: new %v, %v", again, err)
+	}
+	if n := count(t, s, "raw_sightings", "true"); n != 0 {
+		t.Errorf("%d sightings for a file no run fetched", n)
+	}
+	if got, err := s.GetRaw(ctx, id); err != nil || got == nil || string(got.Content) != "uploaded" {
+		t.Errorf("stored document %+v, %v", got, err)
 	}
 }

@@ -84,8 +84,9 @@ func dateArg(t *time.Time) any {
 }
 
 // AddRaw stores doc unless a document with the same connection, endpoint
-// and content exists, and always records that runID received it. It
-// returns the document's id and whether it was new.
+// and content exists, and records that runID received it; runID 0 is for a
+// file that no sync fetched. It returns the document's id and whether it
+// was new.
 func (s *Store) AddRaw(ctx context.Context, runID int64, doc RawDocument) (id int64, isNew bool, err error) {
 	sum := sha256.Sum256(doc.Content)
 	meta := "{}"
@@ -131,6 +132,9 @@ func (s *Store) AddRaw(ctx context.Context, runID int64, doc RawDocument) (id in
 			}
 		default:
 			return err
+		}
+		if runID == 0 {
+			return nil
 		}
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO raw_sightings (raw_id, run_id, seen_at) VALUES (?, ?, ?)

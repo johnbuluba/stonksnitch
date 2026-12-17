@@ -10,8 +10,9 @@ whatever wants to read it. Think of what Prowlarr is for indexers.
 every answer untouched in PostgreSQL, and turns those answers into
 positions, cash, account totals with their history, and transactions, all
 with euro values. The mappings were written against real answers of the
-three brokers below. Not yet there: dated dividends, deposits and fees for
-eToro (its API does not have them; a statement import is planned).
+three brokers below. What eToro's API does not have (dividends, deposits,
+fees, trades older than a year) comes from its account statement, a file
+you download and hand over.
 
 | Broker | How | What is fetched |
 |---|---|---|
@@ -242,9 +243,41 @@ in stonksnitch: it sends only `getPositionJson`, `getTradesHistory`,
 
 Settings → Trading → **API Key Management** → Create New Key with
 environment **Real** and permission **Read** only. The public API key is
-`api_key`, the generated user key is `user_key`. eToro's API has no dated
-dividends, deposits or overnight fees; those will come from the account
-statement file in a later stage.
+`api_key`, the generated user key is `user_key`.
+
+eToro's API has no dividends, deposits, withdrawals or overnight fees, and
+its trade history goes back one year. (For a closed position it gives one
+total of what the position was paid and charged while it was open; that is
+left out, because the money moved on other days.) The **account statement**
+has all of it since the account was opened. Download it from eToro's site
+as **XLSX** (the *Account statement* is reached from the portfolio's
+history), for any dates, then
+
+```sh
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" --data-binary @etoro-account-statement.xlsx \
+  "http://localhost:8080/api/v1/connections/etoro/statements?filename=statement-2026.xlsx"
+```
+
+The file is stored like any broker answer and read in the background:
+
+- deposits, withdrawals and their fee, transfers to and from eToro Money,
+  dividends (net, as paid), interest, overnight fees and refunds, the
+  commission of a trade where it was charged, stamp duty, adjustments,
+  splits;
+- every position opened and closed, as the API tells them: a position
+  closed in parts is a trade for each part. Where the API reports the same
+  trade, the API's row is kept;
+- the ISIN of what was traded, which the API never gives: eToro holdings
+  are from then on matched with other brokers by ISIN.
+
+Statements may overlap and can be uploaded again: a row is recognised by
+what it says, so nothing is counted twice. Rows that only explain another
+row (the conversion fee inside a deposit or a withdrawal) or move no money
+are left out and counted in the log. A file that cannot be read is refused
+with `400` and not stored. eToro has given some symbols to another share
+over the years: each ISIN is its own instrument, and an entry under
+`instruments:` settles a symbol that ends up with the wrong one. The statement holds your name: it is
+stored with the raw answers, which only the admin token can read.
 
 ## API
 
@@ -267,6 +300,7 @@ statement file in a later stage.
 | `GET /api/v1/allocation[?by=asset_class\|broker\|currency]` | read | everything held, cash included, split one way |
 | `GET /api/v1/changes` | read | each account's latest value against one, seven and thirty days earlier |
 | `GET /api/v1/movers?days=1` | read | how each holding moved over 1, 7 or 30 days: the price in its own currency and the value in euro, over the positions held in the same quantity on both days; largest gain first |
+| `POST /api/v1/connections/{name}/statements[?filename=]` | admin | upload a file downloaded from the broker (eToro's account statement, XLSX)as the request body, at most 32 MiB; `201` when new, `200` when it was already stored (it is read again) |
 | `GET /api/v1/raw?connection=&endpoint=&limit=` | admin | stored answers, newest first, without content |
 | `GET /api/v1/raw/{id}` | admin | one stored answer, exactly as the broker sent it |
 

@@ -23,7 +23,7 @@ import (
 // Version is the version of the mappings. Raising it makes every stored
 // document be read again, which is how a corrected mapping reaches data
 // that was already stored.
-const Version = 4
+const Version = 5
 
 // emptyGraceDays is how long an account that reports nothing is still
 // shown as it last was. An empty answer is what a broker sends when its
@@ -265,7 +265,10 @@ func (r *Runner) one(ctx context.Context, ref store.RawRef, cache map[string]map
 		}
 		cache[ref.Connection] = known
 	}
-	env := source.Env{Instrument: func(id string) (model.Instrument, bool) { i, ok := known[id]; return i, ok }}
+	env := source.Env{
+		Instrument:         func(id string) (model.Instrument, bool) { i, ok := known[id]; return i, ok },
+		InstrumentBySymbol: func(symbol string) (model.Instrument, bool) { return bySymbol(known, symbol) },
+	}
 	// An answer that does not change is stored once; it speaks for the
 	// day it was last received.
 	seen := doc.LastSeenAt
@@ -339,4 +342,22 @@ func normalise(n source.Normaliser, doc source.Stored, env source.Env) (recs mod
 		}
 	}()
 	return n.Normalise(doc, env)
+}
+
+// bySymbol finds the instrument a broker knows under a symbol; of two, the
+// one with the lowest id, so that the answer never depends on chance. Few
+// documents ask: a walk is cheaper than keeping a second index in step.
+func bySymbol(known map[string]model.Instrument, symbol string) (model.Instrument, bool) {
+	var found model.Instrument
+	ok := false
+	for id, i := range known {
+		if !strings.EqualFold(i.Symbol, symbol) {
+			continue
+		}
+		if !ok || len(id) < len(found.ExternalID) || (len(id) == len(found.ExternalID) && id < found.ExternalID) {
+			found, ok = i, true
+			found.ExternalID = id
+		}
+	}
+	return found, ok
 }

@@ -243,12 +243,12 @@ func TestVersionChangeRebuilds(t *testing.T) {
 	db.meta[metaVersion] = "3"
 	db.done[1] = "ok"
 	res, err := runner(db).Run(ctx)
-	if err != nil || db.resets != 1 || res.Documents != 1 || db.meta[metaVersion] != "4" {
+	if err != nil || db.resets != 1 || res.Documents != 1 || db.meta[metaVersion] != "5" {
 		t.Errorf("resets %d, result %+v, meta %v, %v", db.resets, res, db.meta, err)
 	}
 	// A first start has nothing to throw away.
 	first := newDB(raw("e", "one"))
-	if _, err := runner(first).Run(ctx); err != nil || first.resets != 0 || first.meta[metaVersion] != "4" {
+	if _, err := runner(first).Run(ctx); err != nil || first.resets != 0 || first.meta[metaVersion] != "5" {
 		t.Errorf("first start: resets %d, meta %v", first.resets, first.meta)
 	}
 }
@@ -304,7 +304,7 @@ func TestPinsGiveAnISINWhereTheBrokerGivesNone(t *testing.T) {
 
 func TestChangedPinsRebuild(t *testing.T) {
 	db := newDB(raw("e", "one"))
-	db.meta[metaVersion] = "4"
+	db.meta[metaVersion] = "5"
 	r := runner(db)
 	pins := []Pin{{Connection: "c", Ticker: "ACME", ISIN: "US0000000001"}, {Connection: "c", Ticker: "WRLD", ISIN: "IE0000000002"}}
 	r.SetPins(pins)
@@ -317,7 +317,7 @@ func TestChangedPinsRebuild(t *testing.T) {
 		t.Errorf("same pins: %d resets, %v", db.resets, err)
 	}
 	r.SetPins(nil)
-	if _, err := r.Run(ctx); err != nil || db.resets != 2 || db.meta[metaVersion] != "4" {
+	if _, err := r.Run(ctx); err != nil || db.resets != 2 || db.meta[metaVersion] != "5" {
 		t.Errorf("pins removed: %d resets, meta %v, %v", db.resets, db.meta, err)
 	}
 }

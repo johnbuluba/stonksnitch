@@ -159,6 +159,8 @@ func serveCmd(a *app) *cobra.Command {
 				count(conn, kind, ok, class, d, docsNew)
 				a.derive(ctx, runner, rates)
 			}
+			// So is a file the owner uploads.
+			hooks.Imported = func(string) { a.derive(ctx, runner, rates) }
 			eng.SetHooks(hooks)
 			go func() {
 				// What an earlier version stored, and a daily look for

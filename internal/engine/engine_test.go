@@ -610,3 +610,45 @@ func TestFailureClassIsKeptWhileARetryRuns(t *testing.T) {
 		t.Errorf("after a good run: class %q", sts[0].ErrorClass)
 	}
 }
+
+// The fake broker accepts files that begin with "statement".
+func (fakeSource) Import(filename string, content []byte) (source.RawDocument, error) {
+	if !strings.HasPrefix(string(content), "statement") {
+		return source.RawDocument{}, source.Classify(source.ClassBadResponse, errors.New("not a statement of this broker"))
+	}
+	return source.RawDocument{Endpoint: "statement", Content: content, Meta: map[string]string{"filename": filename}}, nil
+}
+
+func TestImportStoresAFileAndHasItRead(t *testing.T) {
+	// The connection has no key yet: a file can be read all the same.
+	broken := conn("b")
+	broken.Problem = "secret token is not set"
+	h := newHarness(t, conn("a"), broken)
+	read := make(chan string, 2)
+	h.eng.SetHooks(Hooks{Imported: func(name string) { read <- name }})
+	for _, name := range []string{"a", "b"} {
+		id, isNew, err := h.eng.Import(context.Background(), name, "s.xlsx", []byte("statement 1"))
+		if err != nil || !isNew || id == 0 {
+			t.Fatalf("%s: id %d, new %v, %v", name, id, isNew, err)
+		}
+		if got := <-read; got != name {
+			t.Errorf("read after the import of %s: %s", name, got)
+		}
+	}
+	if _, again, err := h.eng.Import(context.Background(), "a", "s.xlsx", []byte("statement 1")); err != nil || again {
+		t.Errorf("the same file again: new %v, %v", again, err)
+	}
+	<-read
+	if len(h.db.finished) != 0 {
+		t.Errorf("an import was recorded as a sync: %+v", h.db.finished)
+	}
+	if _, _, err := h.eng.Import(context.Background(), "nobody", "s.xlsx", []byte("statement")); !errors.Is(err, ErrUnknownConnection) {
+		t.Errorf("unknown connection: %v", err)
+	}
+	if _, _, err := h.eng.Import(context.Background(), "a", "s.xlsx", []byte("holiday photos")); source.ClassOf(err) != source.ClassBadResponse {
+		t.Errorf("another file: %v", err)
+	}
+	if !h.eng.Wait(time.Second) {
+		t.Error("the engine does not come to rest after imports")
+	}
+}

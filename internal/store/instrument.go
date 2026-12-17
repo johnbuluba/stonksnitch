@@ -275,12 +275,18 @@ func (r *instrumentResolver) join(ctx context.Context, from, into int64) error {
 
 // describe copies to an instrument the description of the best of its
 // aliases: one with an ISIN, then one that names a country, then by name,
-// so that it reads the same whatever order the brokers were heard in.
+// so that it reads the same whatever order the brokers were heard in. A
+// detail the best alias lacks comes from the best one that has it.
 func (r *instrumentResolver) describe(ctx context.Context, id int64) error {
 	_, err := r.tx.ExecContext(ctx, `
-		UPDATE instruments i SET ticker = a.ticker, market = a.market, name = a.name, kind = a.kind, currency = a.currency
-		FROM (SELECT ticker, market, name, kind, currency FROM instrument_aliases WHERE instrument_id = ?
-			ORDER BY (isin <> '') DESC, (market NOT IN ('', ?)) DESC, connection, broker_key LIMIT 1) a
-		WHERE i.id = ?`, id, model.MarketEurope, id)
+		WITH a AS (
+			SELECT ticker, market, name, kind, currency,
+				row_number() OVER (ORDER BY (isin <> '') DESC, (market NOT IN ('', ?)) DESC, connection, broker_key) AS n
+			FROM instrument_aliases WHERE instrument_id = ?)
+		UPDATE instruments i SET ticker = best.ticker, market = best.market,
+			name = coalesce((SELECT name FROM a WHERE name <> '' ORDER BY n LIMIT 1), ''),
+			kind = coalesce((SELECT kind FROM a WHERE kind <> '' ORDER BY n LIMIT 1), ''),
+			currency = coalesce((SELECT currency FROM a WHERE currency <> '' ORDER BY n LIMIT 1), '')
+		FROM a best WHERE best.n = 1 AND i.id = ?`, model.MarketEurope, id, id)
 	return err
 }

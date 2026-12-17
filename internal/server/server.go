@@ -9,10 +9,14 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/johnbuluba/stonksnitch/internal/source"
 	"html/template"
+	"io"
 	"log/slog"
 	"net/http"
+	"path"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -31,6 +35,8 @@ type Engine interface {
 	// SyncInBackground starts a sync that the engine tracks and records.
 	SyncInBackground(ctx context.Context, name string)
 	Statuses(ctx context.Context) ([]engine.Status, error)
+	// Import stores a file downloaded from the broker and has it read.
+	Import(ctx context.Context, name, filename string, content []byte) (id int64, isNew bool, err error)
 }
 
 // Raw is what the server needs of the store.
@@ -106,6 +112,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/connections", s.auth(read, s.connections))
 	mux.HandleFunc("GET /api/v1/health", s.auth(read, s.health))
 	mux.HandleFunc("POST /api/v1/sync", s.auth(admin, s.sync))
+	mux.HandleFunc("POST /api/v1/connections/{name}/statements", s.auth(admin, s.upload))
 	mux.HandleFunc("GET /api/v1/raw", s.auth(admin, s.rawList))
 	mux.HandleFunc("GET /api/v1/raw/{id}", s.auth(admin, s.rawGet))
 	if d.Data != nil {
@@ -607,6 +614,56 @@ func (s *server) rawList(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// maxUpload is the largest file an upload may be.
+const maxUpload = 32 << 20
+
+// upload takes a file downloaded from a broker (an account statement) as
+// the body of the request and stores it for the connection.
+func (s *server) upload(w http.ResponseWriter, r *http.Request) {
+	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpload))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": fmt.Sprintf("the file is larger than %d MiB", maxUpload>>20)})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the upload could not be read"})
+		return
+	}
+	if len(content) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send the file as the body of the request"})
+		return
+	}
+	// The name is kept for the owner's own reference only.
+	filename := path.Base(strings.ReplaceAll(r.URL.Query().Get("filename"), "\\", "/"))
+	if filename == "." || filename == "/" {
+		filename = ""
+	}
+	if len(filename) > 200 {
+		filename = filename[:200]
+	}
+	name := r.PathValue("name")
+	id, isNew, err := s.Engine.Import(r.Context(), name, filename, content)
+	switch {
+	case errors.Is(err, engine.ErrUnknownConnection):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown connection"})
+	case errors.Is(err, engine.ErrNoImport):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case err != nil && source.ClassOf(err) == source.ClassBadResponse:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case err != nil:
+		s.fail(w, r, "storing the file failed", err)
+	default:
+		status := http.StatusOK
+		if isNew {
+			status = http.StatusCreated
+		}
+		// It is read in the background; the page and /api/v1/status
+		// say when a document could not be read.
+		writeJSON(w, status, map[string]any{"id": id, "new": isNew, "connection": name})
+	}
 }
 
 func (s *server) rawGet(w http.ResponseWriter, r *http.Request) {

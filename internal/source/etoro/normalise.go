@@ -50,7 +50,7 @@ func typeClass(instrumentType string) string {
 var suffixMarket = map[string]string{
 	"L": "GB", "DE": "DE", "PA": "FR", "MI": "IT", "MC": "ES", "AS": "NL", "BR": "BE", "LS": "PT", "HE": "FI", "ST": "SE",
 	"CO": "DK", "OL": "NO", "ZU": "CH", "SW": "CH", "HK": "HK", "AE": "AE", "DH": "AE", "AX": "AU", "ASX": "AU", "T": "JP",
-	"TO": "CA", "IR": "IE", "VI": "AT", "SR": "SA", "EXT": "US", "RTH": "US",
+	"TO": "CA", "IR": "IE", "VI": "AT", "SR": "SA", "EXT": "US", "RTH": "US", "US": "US", "NV": "NL",
 }
 
 // instrumentOf describes an eToro instrument. eToro gives no ISIN; a symbol
@@ -125,6 +125,9 @@ func stamp(text string) (time.Time, error) {
 
 // Normalise reads one stored eToro answer.
 func (etoro) Normalise(doc source.Stored, env source.Env) (model.Records, error) {
+	if doc.Endpoint == endpointStatement {
+		return statement(doc.Content, env) // a workbook, not JSON
+	}
 	var body any
 	if err := source.DecodeJSON(doc.Content, &body); err != nil {
 		return model.Records{}, fmt.Errorf("the answer is not JSON: %w", err)
@@ -329,10 +332,7 @@ func tradeHistory(body any, env source.Env) (model.Records, error) {
 		if err != nil {
 			return recs, err
 		}
-		fees, err := amount(t, "fees", what)
-		if err != nil {
-			return recs, err
-		}
+
 		opened, err := stamp(get(t, "openTimestamp"))
 		if err != nil {
 			return recs, fmt.Errorf("%s: openTimestamp %q is not a time", what, get(t, "openTimestamp"))
@@ -364,7 +364,9 @@ func tradeHistory(body any, env source.Env) (model.Records, error) {
 		open.Price, open.Amount = decimal.NewNullDecimal(openRate), decimal.NewNullDecimal(invested.Neg())
 		cls.ExternalID, cls.Time, cls.Type, cls.BrokerType = id+":close", closed, closeType, "close"
 		cls.Price, cls.Amount = decimal.NewNullDecimal(closeRate), decimal.NewNullDecimal(invested.Add(profit))
-		cls.Fee, cls.FeeCurrency = decimal.NewNullDecimal(fees), accountCurrency
+		// "fees" is not a cost of this trade: it is what the position was
+		// paid and charged overnight and in dividends while it was open,
+		// money that moved on other days. The account statement has each.
 		recs.Transactions = append(recs.Transactions, open, cls)
 	}
 	return recs, nil
