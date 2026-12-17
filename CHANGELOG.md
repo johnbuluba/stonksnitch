@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/johnbuluba/stonksnitch/compare/v0.4.0...v0.4.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* share bars on the page compare the rows with each other ([071044e](https://github.com/johnbuluba/stonksnitch/commit/071044e6dfa459c6fef0cc9103b12e26a2550cd7))
+
 ## [0.4.0](https://github.com/johnbuluba/stonksnitch/compare/v0.3.1...v0.4.0) (2026-12-17)
 
 
