@@ -39,7 +39,7 @@ func TestMigrateUpIsIdempotent(t *testing.T) {
 		t.Fatalf("second MigrateUp = %v, %v", applied, err)
 	}
 	done, pending, err := s.MigrationStatus(ctx)
-	if err != nil || len(done) != 1 || len(pending) != 0 {
+	if err != nil || len(done) != 2 || len(pending) != 0 {
 		t.Fatalf("status = %v applied, %v pending, %v", done, pending, err)
 	}
 }
@@ -48,7 +48,7 @@ func TestMigrateDownThenUp(t *testing.T) {
 	s := testStore(t)
 	want := []string{"runs", "raw_documents", "raw_sightings"}
 	rolled, err := s.MigrateDown(ctx)
-	if err != nil || len(rolled) != 1 {
+	if err != nil || len(rolled) != 2 {
 		t.Fatalf("MigrateDown = %v, %v", rolled, err)
 	}
 	have := tables(t, s)

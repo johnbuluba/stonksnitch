@@ -1,0 +1,218 @@
+package store
+
+import (
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/johnbuluba/stonksnitch/internal/model"
+)
+
+func dec(s string) decimal.Decimal { return decimal.RequireFromString(s) }
+
+func ndec(s string) decimal.NullDecimal { return decimal.NewNullDecimal(dec(s)) }
+
+func date(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+
+func rawDoc(t *testing.T, s *Store, conn, body string) int64 {
+	t.Helper()
+	id, _, err := s.AddRaw(ctx, startRun(t, s, conn), doc(conn, "e", []byte(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func pos(account string, day time.Time, key, equity string) model.Position {
+	return model.Position{Account: account, Date: day, Key: key, Symbol: key, AssetClass: model.Stock,
+		Quantity: dec("1"), Price: dec(equity), Currency: "USD", Equity: dec(equity), Exposure: dec(equity), Leverage: 1, Side: "long"}
+}
+
+func count(t *testing.T, s *Store, table, where string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := s.db.NewRaw("SELECT count(*) FROM "+table+" WHERE "+where, args...).Scan(ctx, &n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestApplyRecordsReplacesTheSnapshotOfADay(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 17)
+	first := model.Records{
+		Snapshots: []model.AccountDate{{Account: "a", Date: day}},
+		Positions: []model.Position{pos("a", day, "AAA", "100"), pos("a", day, "BBB", "50")},
+		Cash:      []model.Cash{{Account: "a", Date: day, Currency: "USD", Bucket: model.BucketAvailable, Amount: dec("10")}},
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "1"), 1, first); err != nil {
+		t.Fatal(err)
+	}
+	// Another account and another day are not touched by what follows.
+	other := model.Records{
+		Snapshots: []model.AccountDate{{Account: "b", Date: day}, {Account: "a", Date: day.AddDate(0, 0, -1)}},
+		Positions: []model.Position{pos("b", day, "ZZZ", "7"), pos("a", day.AddDate(0, 0, -1), "OLD", "1")},
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "2"), 1, other); err != nil {
+		t.Fatal(err)
+	}
+	second := model.Records{
+		Snapshots: []model.AccountDate{{Account: "a", Date: day}},
+		Positions: []model.Position{pos("a", day, "AAA", "120")},
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "3"), 1, second); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, "position_snapshots", "account_id = 'a' AND day = ?", "2026-12-17"); n != 1 {
+		t.Errorf("%d positions for a on the day, want 1 (BBB sold)", n)
+	}
+	if n := count(t, s, "position_snapshots", "equity = 120"); n != 1 {
+		t.Error("AAA not updated")
+	}
+	if n := count(t, s, "cash_snapshots", "account_id = 'a'"); n != 0 {
+		t.Errorf("%d cash rows, want 0: the new snapshot has no cash", n)
+	}
+	if n := count(t, s, "position_snapshots", "account_id = 'b' OR day = ?", "2026-12-16"); n != 2 {
+		t.Errorf("other account or day touched: %d rows", n)
+	}
+}
+
+func TestTotalsFromTwoDocumentsMerge(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 17)
+	computed := model.Records{Totals: []model.Total{{Account: "a", Date: day, Currency: "USD", Computed: ndec("99.5"), Source: model.FromSnapshot}}}
+	broker := model.Records{Totals: []model.Total{{Account: "a", Date: day, Currency: "USD", Broker: ndec("100"), Source: model.FromSnapshot}}}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "1"), 1, computed); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "2"), 1, broker); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, "account_totals", "broker_total = 100 AND computed_total = 99.5"); n != 1 {
+		t.Error("the two documents' figures were not merged into one row")
+	}
+	// A history figure does not overwrite the one that came with a snapshot.
+	history := model.Records{Totals: []model.Total{{Account: "a", Date: day, Currency: "USD", Broker: ndec("98"), Source: model.FromHistory}}}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "3"), 1, history); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, "account_totals", "broker_total = 100 AND source = 'snapshot'"); n != 1 {
+		t.Error("a history total replaced the snapshot total")
+	}
+}
+
+func TestTransactionsAreUpserted(t *testing.T) {
+	s := testStore(t)
+	tx := model.Transaction{Account: "a", ExternalID: "1:open", Time: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
+		Type: model.Buy, AssetClass: model.Stock, Symbol: "AAA", Quantity: ndec("2"), Price: ndec("10"), Currency: "USD", Amount: ndec("-20")}
+	for i, name := range []string{"first", "second"} {
+		tx.Name = name
+		if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", name), 1, model.Records{Transactions: []model.Transaction{tx}}); err != nil {
+			t.Fatalf("apply %d: %v", i, err)
+		}
+	}
+	if n := count(t, s, "transactions", "true"); n != 1 {
+		t.Errorf("%d transactions, want 1", n)
+	}
+	if n := count(t, s, "transactions", "name = 'second' AND amount = -20 AND fee IS NULL"); n != 1 {
+		t.Error("the later document did not win, or values are wrong")
+	}
+}
+
+func TestNormalisedTracking(t *testing.T) {
+	s := testStore(t)
+	a, b := rawDoc(t, s, "c", "1"), rawDoc(t, s, "c", "2")
+	ids, err := s.UnnormalisedIDs(ctx, 1, 10)
+	if err != nil || len(ids) != 2 || ids[0] != a || ids[1] != b {
+		t.Fatalf("UnnormalisedIDs = %v, %v", ids, err)
+	}
+	if err := s.ApplyRecords(ctx, "c", a, 1, model.Records{Unknown: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkNormaliseError(ctx, b, 1, "bad shape"); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := s.UnnormalisedIDs(ctx, 1, 10); len(ids) != 0 {
+		t.Errorf("still unnormalised: %v", ids)
+	}
+	stats, err := s.NormaliseStats(ctx)
+	if err != nil || stats["c"].Errors != 1 || stats["c"].Unknown != 2 {
+		t.Errorf("stats %+v, %v", stats, err)
+	}
+	// A new version of the mapping makes every document due again.
+	if ids, _ := s.UnnormalisedIDs(ctx, 2, 10); len(ids) != 2 {
+		t.Errorf("version 2: %v", ids)
+	}
+}
+
+func TestResetDerivedKeepsRawDocuments(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 17)
+	id := rawDoc(t, s, "c", "1")
+	recs := model.Records{
+		Snapshots:   []model.AccountDate{{Account: "a", Date: day}},
+		Positions:   []model.Position{pos("a", day, "AAA", "1")},
+		Totals:      []model.Total{{Account: "a", Date: day, Currency: "USD", Broker: ndec("1"), Source: model.FromSnapshot}},
+		Instruments: []model.Instrument{{ExternalID: "7", Symbol: "AAA"}},
+	}
+	if err := s.ApplyRecords(ctx, "c", id, 1, recs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertRates(ctx, []Rate{{Day: day, Currency: "USD", Rate: dec("1.1")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResetDerived(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"position_snapshots", "account_totals", "instruments", "normalised_documents"} {
+		if n := count(t, s, table, "true"); n != 0 {
+			t.Errorf("%s has %d rows after reset", table, n)
+		}
+	}
+	if n := count(t, s, "raw_documents", "true"); n != 1 {
+		t.Error("raw documents were touched")
+	}
+	if n := count(t, s, "fx_rates", "true"); n != 1 {
+		t.Error("exchange rates were removed; they do not come from raw documents")
+	}
+}
+
+func TestInstrumentsAndHadPositions(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 16)
+	recs := model.Records{
+		Snapshots:   []model.AccountDate{{Account: "a", Date: day}},
+		Positions:   []model.Position{pos("a", day, "AAA", "1")},
+		Instruments: []model.Instrument{{ExternalID: "7", Symbol: "AAA", Name: "Triple A", Type: "Stocks"}},
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "1"), 1, recs); err != nil {
+		t.Fatal(err)
+	}
+	ins, err := s.Instruments(ctx, "c")
+	if err != nil || ins["7"].Symbol != "AAA" || ins["7"].Name != "Triple A" {
+		t.Errorf("instruments %v, %v", ins, err)
+	}
+	for _, tc := range []struct {
+		account string
+		before  time.Time
+		want    bool
+	}{{"a", day.AddDate(0, 0, 1), true}, {"a", day, false}, {"b", day.AddDate(0, 0, 1), false}} {
+		got, err := s.HadPositions(ctx, "c", tc.account, tc.before)
+		if err != nil || got != tc.want {
+			t.Errorf("HadPositions(%s, %s) = %v, %v", tc.account, tc.before.Format(time.DateOnly), got, err)
+		}
+	}
+}
+
+func TestMeta(t *testing.T) {
+	s := testStore(t)
+	if v, err := s.Meta(ctx, "k"); err != nil || v != "" {
+		t.Errorf("unset meta = %q, %v", v, err)
+	}
+	_ = s.SetMeta(ctx, "k", "1")
+	_ = s.SetMeta(ctx, "k", "2")
+	if v, _ := s.Meta(ctx, "k"); v != "2" {
+		t.Errorf("meta = %q", v)
+	}
+}

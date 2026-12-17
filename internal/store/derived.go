@@ -1,0 +1,280 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"github.com/uptrace/bun"
+
+	"github.com/johnbuluba/stonksnitch/internal/model"
+)
+
+// num and nnum turn decimals into SQL arguments: the exact text, or NULL.
+func num(d decimal.Decimal) string { return d.String() }
+
+func nnum(d decimal.NullDecimal) any {
+	if !d.Valid {
+		return nil
+	}
+	return d.Decimal.String()
+}
+
+func dayArg(t time.Time) string { return t.UTC().Format(time.DateOnly) }
+
+// ApplyRecords writes what one raw document yielded and notes the document
+// as normalised, all or nothing. The snapshots the document describes
+// replace what was stored for those account-days.
+func (s *Store) ApplyRecords(ctx context.Context, connection string, rawID int64, version int, recs model.Records) error {
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		for _, snap := range recs.Snapshots {
+			for _, table := range []string{"position_snapshots", "cash_snapshots"} {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE connection = ? AND account_id = ? AND day = ?::date`,
+					connection, snap.Account, dayArg(snap.Date)); err != nil {
+					return err
+				}
+			}
+		}
+		for _, p := range recs.Positions {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO position_snapshots (connection, account_id, day, position_key, symbol, isin, name, asset_class,
+					quantity, price, currency, equity, exposure, cost, unrealised_pnl, leverage, side, copied_from, raw_id)
+				VALUES (?, ?, ?::date, ?, ?, ?, ?, ?, ?::numeric, ?::numeric, ?, ?::numeric, ?::numeric, ?::numeric, ?::numeric, ?, ?, ?, ?)`,
+				connection, p.Account, dayArg(p.Date), p.Key, p.Symbol, p.ISIN, p.Name, p.AssetClass,
+				num(p.Quantity), num(p.Price), p.Currency, num(p.Equity), num(p.Exposure), nnum(p.Cost), nnum(p.UnrealisedPnL),
+				max(p.Leverage, 1), sideOrLong(p.Side), p.CopiedFrom, rawID); err != nil {
+				return fmt.Errorf("position %s: %w", p.Key, err)
+			}
+		}
+		for _, c := range recs.Cash {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO cash_snapshots (connection, account_id, day, currency, bucket, copied_from, amount, raw_id)
+				VALUES (?, ?, ?::date, ?, ?, ?, ?::numeric, ?)
+				ON CONFLICT (connection, account_id, day, currency, bucket) DO UPDATE
+				SET amount = cash_snapshots.amount + EXCLUDED.amount`,
+				connection, c.Account, dayArg(c.Date), c.Currency, c.Bucket, c.CopiedFrom, num(c.Amount), rawID); err != nil {
+				return fmt.Errorf("cash %s %s: %w", c.Currency, c.Bucket, err)
+			}
+		}
+		for _, t := range recs.Totals {
+			// Figures from different documents meet in one row. A figure
+			// that came with a snapshot is not replaced by one from a
+			// history list; otherwise the newer document wins.
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO account_totals (connection, account_id, day, currency, broker_total, computed_total, source)
+				VALUES (?, ?, ?::date, ?, ?::numeric, ?::numeric, ?)
+				ON CONFLICT (connection, account_id, day, currency) DO UPDATE SET
+					broker_total = CASE
+						WHEN EXCLUDED.broker_total IS NULL THEN account_totals.broker_total
+						WHEN account_totals.source = 'snapshot' AND EXCLUDED.source <> 'snapshot'
+							AND account_totals.broker_total IS NOT NULL THEN account_totals.broker_total
+						ELSE EXCLUDED.broker_total END,
+					computed_total = COALESCE(EXCLUDED.computed_total, account_totals.computed_total),
+					source = CASE WHEN account_totals.source = 'snapshot' THEN 'snapshot' ELSE EXCLUDED.source END`,
+				connection, t.Account, dayArg(t.Date), t.Currency, nnum(t.Broker), nnum(t.Computed), t.Source); err != nil {
+				return fmt.Errorf("total %s: %w", dayArg(t.Date), err)
+			}
+		}
+		for _, x := range recs.Transactions {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO transactions (connection, account_id, external_id, ts, type, broker_type, asset_class, symbol, isin, name,
+					quantity, price, currency, amount, fee, fee_currency, copied, raw_id)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?::numeric, ?, ?::numeric, ?::numeric, ?, ?, ?)
+				ON CONFLICT (connection, account_id, external_id) DO UPDATE SET
+					ts = EXCLUDED.ts, type = EXCLUDED.type, broker_type = EXCLUDED.broker_type, asset_class = EXCLUDED.asset_class,
+					symbol = EXCLUDED.symbol, isin = EXCLUDED.isin, name = EXCLUDED.name, quantity = EXCLUDED.quantity,
+					price = EXCLUDED.price, currency = EXCLUDED.currency, amount = EXCLUDED.amount, fee = EXCLUDED.fee,
+					fee_currency = EXCLUDED.fee_currency, copied = EXCLUDED.copied, raw_id = EXCLUDED.raw_id`,
+				connection, x.Account, x.ExternalID, x.Time.UTC(), x.Type, x.BrokerType, x.AssetClass, x.Symbol, x.ISIN, x.Name,
+				nnum(x.Quantity), nnum(x.Price), x.Currency, nnum(x.Amount), nnum(x.Fee), x.FeeCurrency, x.Copied, rawID); err != nil {
+				return fmt.Errorf("transaction %s: %w", x.ExternalID, err)
+			}
+		}
+		for _, i := range recs.Instruments {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO instruments (connection, external_id, symbol, name, type) VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT (connection, external_id) DO UPDATE SET symbol = EXCLUDED.symbol, name = EXCLUDED.name, type = EXCLUDED.type`,
+				connection, i.ExternalID, i.Symbol, i.Name, i.Type); err != nil {
+				return fmt.Errorf("instrument %s: %w", i.ExternalID, err)
+			}
+		}
+		return markNormalised(ctx, tx, rawID, version, true, "", recs.Unknown)
+	})
+	if err != nil {
+		return fmt.Errorf("store: apply records of document %d: %w", rawID, err)
+	}
+	return nil
+}
+
+func sideOrLong(side string) string {
+	if side == "" {
+		return "long"
+	}
+	return side
+}
+
+func markNormalised(ctx context.Context, db bun.IDB, rawID int64, version int, ok bool, errText string, unknown int) error {
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO normalised_documents (raw_id, version, ok, error, unknown, at) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (raw_id) DO UPDATE SET version = EXCLUDED.version, ok = EXCLUDED.ok, error = EXCLUDED.error,
+			unknown = EXCLUDED.unknown, at = EXCLUDED.at`,
+		rawID, version, ok, errText, unknown, now())
+	return err
+}
+
+// MarkNormaliseError notes that a document could not be turned into records.
+func (s *Store) MarkNormaliseError(ctx context.Context, rawID int64, version int, errText string) error {
+	if err := markNormalised(ctx, s.db, rawID, version, false, errText, 0); err != nil {
+		return fmt.Errorf("store: mark normalise error: %w", err)
+	}
+	return nil
+}
+
+// UnnormalisedIDs returns, oldest first, the raw documents not yet handled
+// by this version of the mapping.
+func (s *Store) UnnormalisedIDs(ctx context.Context, version, limit int) ([]int64, error) {
+	var ids []int64
+	err := s.db.NewRaw(`
+		SELECT r.id FROM raw_documents r
+		LEFT JOIN normalised_documents n ON n.raw_id = r.id AND n.version = ?
+		WHERE n.raw_id IS NULL ORDER BY r.id LIMIT ?`, version, limit).Scan(ctx, &ids)
+	if err != nil {
+		return nil, fmt.Errorf("store: unnormalised documents: %w", err)
+	}
+	return ids, nil
+}
+
+// NormaliseStat counts, for one connection, the documents that could not
+// be read and the rows kept without being understood.
+type NormaliseStat struct {
+	Errors  int
+	Unknown int
+}
+
+// NormaliseStats returns the counts per connection.
+func (s *Store) NormaliseStats(ctx context.Context) (map[string]NormaliseStat, error) {
+	var rows []struct {
+		Connection string `bun:"connection"`
+		Errors     int    `bun:"errors"`
+		Unknown    int    `bun:"unknown"`
+	}
+	err := s.db.NewRaw(`
+		SELECT r.connection, count(*) FILTER (WHERE NOT n.ok) AS errors, coalesce(sum(n.unknown), 0)::int AS unknown
+		FROM normalised_documents n JOIN raw_documents r ON r.id = n.raw_id GROUP BY r.connection`).Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: normalise stats: %w", err)
+	}
+	out := make(map[string]NormaliseStat, len(rows))
+	for _, r := range rows {
+		out[r.Connection] = NormaliseStat{Errors: r.Errors, Unknown: r.Unknown}
+	}
+	return out, nil
+}
+
+// ResetDerived empties everything that is made from raw documents, so that
+// it can be made again. Exchange rates stay: they come from elsewhere.
+func (s *Store) ResetDerived(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `TRUNCATE position_snapshots, cash_snapshots, account_totals, transactions, instruments, normalised_documents`)
+	if err != nil {
+		return fmt.Errorf("store: reset derived data: %w", err)
+	}
+	return nil
+}
+
+// Instruments returns what a connection's broker said about its instruments,
+// by the broker's id.
+func (s *Store) Instruments(ctx context.Context, connection string) (map[string]model.Instrument, error) {
+	var rows []struct {
+		ExternalID string `bun:"external_id"`
+		Symbol     string `bun:"symbol"`
+		Name       string `bun:"name"`
+		Type       string `bun:"type"`
+	}
+	if err := s.db.NewRaw(`SELECT external_id, symbol, name, type FROM instruments WHERE connection = ?`, connection).Scan(ctx, &rows); err != nil {
+		return nil, fmt.Errorf("store: instruments: %w", err)
+	}
+	out := make(map[string]model.Instrument, len(rows))
+	for _, r := range rows {
+		out[r.ExternalID] = model.Instrument{ExternalID: r.ExternalID, Symbol: r.Symbol, Name: r.Name, Type: r.Type}
+	}
+	return out, nil
+}
+
+// HadPositions reports whether the account's latest snapshot before the
+// given day held any position or cash.
+func (s *Store) HadPositions(ctx context.Context, connection, account string, before time.Time) (bool, error) {
+	var had bool
+	err := s.db.NewRaw(`
+		SELECT EXISTS (SELECT 1 FROM position_snapshots WHERE connection = ? AND account_id = ? AND day < ?::date)
+		    OR EXISTS (SELECT 1 FROM cash_snapshots WHERE connection = ? AND account_id = ? AND day < ?::date AND amount <> 0)`,
+		connection, account, dayArg(before), connection, account, dayArg(before)).Scan(ctx, &had)
+	if err != nil {
+		return false, fmt.Errorf("store: had positions: %w", err)
+	}
+	return had, nil
+}
+
+// Meta returns a stored setting of the derived data, or "".
+func (s *Store) Meta(ctx context.Context, key string) (string, error) {
+	var value string
+	err := s.db.NewRaw(`SELECT value FROM derived_meta WHERE key = ?`, key).Scan(ctx, &value)
+	if noRows(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: meta: %w", err)
+	}
+	return value, nil
+}
+
+// SetMeta stores a setting of the derived data.
+func (s *Store) SetMeta(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO derived_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, key, value)
+	if err != nil {
+		return fmt.Errorf("store: set meta: %w", err)
+	}
+	return nil
+}
+
+// Rate is an ECB reference rate: one euro is Rate units of Currency.
+type Rate struct {
+	Day      time.Time
+	Currency string
+	Rate     decimal.Decimal
+}
+
+// UpsertRates stores exchange rates.
+func (s *Store) UpsertRates(ctx context.Context, rates []Rate) error {
+	const batch = 500
+	for start := 0; start < len(rates); start += batch {
+		err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			for _, r := range rates[start:min(start+batch, len(rates))] {
+				if _, err := tx.ExecContext(ctx, `
+					INSERT INTO fx_rates (day, currency, rate) VALUES (?::date, ?, ?::numeric)
+					ON CONFLICT (currency, day) DO UPDATE SET rate = EXCLUDED.rate`, dayArg(r.Day), r.Currency, num(r.Rate)); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("store: upsert rates: %w", err)
+		}
+	}
+	return nil
+}
+
+// LatestRateDay returns the most recent day rates are stored for, or the
+// zero time.
+func (s *Store) LatestRateDay(ctx context.Context) (time.Time, error) {
+	var day *time.Time
+	if err := s.db.NewRaw(`SELECT max(day) FROM fx_rates`).Scan(ctx, &day); err != nil {
+		return time.Time{}, fmt.Errorf("store: latest rate day: %w", err)
+	}
+	if day == nil {
+		return time.Time{}, nil
+	}
+	return day.UTC(), nil
+}
