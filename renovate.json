@@ -55,6 +55,14 @@
   ],
   "packageRules": [
     {
+      "description": "The documentation site's toolchain is not part of a release",
+      "matchFileNames": [
+        "docs/**"
+      ],
+      "semanticCommitType": "docs",
+      "groupName": "docs site"
+    },
+    {
       "matchManagers": [
         "gomod"
       ],

@@ -42,6 +42,11 @@ The view `portfolio_daily` has one row per account and day:
 | `total_base` | the account's value in the base currency; empty when it cannot be valued |
 | `source` | where the figure comes from: `broker` is the broker's own daily figure, `computed` and `snapshot` are sums of what was read |
 
+The view covers the connections of your configuration only: a connection you removed
+is no longer in it. The tables behind the view (`position_snapshots`, `transactions`
+and the others) hold everything that was ever stored; if you query them directly, add
+`WHERE connection IN (SELECT name FROM configured_connections)`.
+
 The latest value of each account, for a table or stat panel:
 
 ```sql
