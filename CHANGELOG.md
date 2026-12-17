@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/johnbuluba/stonksnitch/compare/v0.2.0...v0.2.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* tidy-up of the points left open by the two reviews ([fc76b0c](https://github.com/johnbuluba/stonksnitch/commit/fc76b0cca8a6cfc0079dc422cca6e7382627728b))
+
 ## [0.2.0](https://github.com/johnbuluba/stonksnitch/compare/v0.1.0...v0.2.0) (2026-12-17)
 
 
