@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/johnbuluba/stonksnitch/compare/v0.14.1...v0.15.0) (2026-12-17)
+
+
+### Features
+
+* a look of its own ([723472b](https://github.com/johnbuluba/stonksnitch/commit/723472bc51db4d2caaa23d93f70fdc365e6f50a8))
+
 ## [0.14.1](https://github.com/johnbuluba/stonksnitch/compare/v0.14.0...v0.14.1) (2026-12-17)
 
 
