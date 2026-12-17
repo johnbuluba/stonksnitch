@@ -290,11 +290,20 @@ stored with the raw answers, which only the admin token can read.
 
 `Authorization: Bearer <token>`. Read routes accept either token.
 
+The API is described in [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI
+3.0), and the routes, parameters and response types in the code are
+generated from that file, so the two cannot differ. A running service
+serves the description at `/api/v1/openapi.yaml` and a page to read it and
+try calls on at `/api/docs/`. Both are open; a call made from the page
+needs a token like any other (press *Authorize*). The page's scripts are
+part of the binary: nothing is loaded from another site.
+
 | Route | Token | Answer |
 |---|---|---|
 | `GET /` | none | status page |
 | `GET /healthz`, `GET /readyz` | none | liveness; readiness (database reachable) |
 | `GET /metrics` | none | Prometheus metrics |
+| `GET /api/v1/openapi.yaml`, `GET /api/docs/` | none | the description of this API, and a page to try it on |
 | `GET /api/v1/connections` | read | every connection: state, last and next sync, failures, key expiry |
 | `GET /api/v1/health` | read | `ok` or `degraded`, with the list of what needs you |
 | `POST /api/v1/sync[?connection=NAME]` | admin | start a sync now (`202`); `409` if it is running or not usable |
@@ -404,6 +413,17 @@ Query strings, request headers, request bodies and SQL arguments are never
 logged, and known secrets are removed from whatever is.
 
 ## Development
+
+With [Task](https://taskfile.dev) (`task` lists everything):
+
+```sh
+task test      # starts a PostgreSQL in Docker for the database tests, then go test -race ./...
+task check     # what CI checks: generated code, formatting, lint, tests
+task generate  # after a change to api/openapi.yaml
+task run CONFIG=examples/config.yaml
+```
+
+Or by hand:
 
 ```sh
 docker run -d --rm --name stonk-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17

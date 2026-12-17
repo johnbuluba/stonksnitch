@@ -1,20 +1,15 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/csv"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"reflect"
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -41,13 +36,6 @@ type Data interface {
 	Movers(ctx context.Context, days int) ([]store.MoverRow, error)
 }
 
-// rebuildingHeader is set on data answers given while the derived data is
-// being made again and is therefore incomplete.
-const rebuildingHeader = "X-Stonksnitch-Rebuilding"
-
-// baseHeader names the currency the "_base" figures of an answer are in.
-const baseHeader = "X-Stonksnitch-Base-Currency"
-
 const (
 	// sessionCookie holds the token of a browser that logged in.
 	sessionCookie = "stonksnitch_session"
@@ -55,144 +43,6 @@ const (
 	defaultHistoryDays = 365
 	maxTransactions    = 10000
 )
-
-func badRequest(w http.ResponseWriter, format string, args ...any) {
-	writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf(format, args...)})
-}
-
-// dayParam reads an optional YYYY-MM-DD query parameter.
-func dayParam(r *http.Request, name string) (*time.Time, error) {
-	text := r.URL.Query().Get(name)
-	if text == "" {
-		return nil, nil
-	}
-	t, err := time.Parse(time.DateOnly, text)
-	if err != nil {
-		return nil, fmt.Errorf("%s must be a date like 2026-12-17", name)
-	}
-	return &t, nil
-}
-
-// writeRows answers with rows as JSON, or as CSV when asked. The CSV is
-// made from the JSON, so the two cannot disagree: one column per JSON
-// field, in the order of the row type, with empty cells for null.
-func (s *server) writeRows(w http.ResponseWriter, r *http.Request, rows any) {
-	if on, err := s.Data.Rebuilding(r.Context()); err == nil && on {
-		w.Header().Set(rebuildingHeader, "true")
-	}
-	if base, err := s.Data.BaseCurrency(r.Context()); err == nil {
-		w.Header().Set(baseHeader, base)
-	}
-	format := r.URL.Query().Get("format")
-	if format == "" || format == "json" {
-		writeJSON(w, http.StatusOK, rows)
-		return
-	}
-	if format != "csv" {
-		badRequest(w, "format must be json or csv")
-		return
-	}
-	encoded, err := json.Marshal(rows)
-	if err != nil {
-		s.fail(w, r, "encoding rows failed", err)
-		return
-	}
-	var decoded []map[string]any
-	dec := json.NewDecoder(bytes.NewReader(encoded))
-	dec.UseNumber()
-	if err := dec.Decode(&decoded); err != nil {
-		s.fail(w, r, "encoding rows failed", err)
-		return
-	}
-	header := columns(reflect.TypeOf(rows).Elem())
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	out := csv.NewWriter(w)
-	_ = out.Write(header)
-	for _, row := range decoded {
-		record := make([]string, len(header))
-		for i, name := range header {
-			switch v := row[name].(type) {
-			case nil:
-			case string:
-				record[i] = csvCell(v)
-			case json.Number:
-				record[i] = v.String()
-			case bool:
-				record[i] = strconv.FormatBool(v)
-			default:
-				record[i] = fmt.Sprint(v)
-			}
-		}
-		_ = out.Write(record)
-	}
-	out.Flush()
-}
-
-// columns lists a row type's JSON field names in declaration order.
-func columns(t reflect.Type) []string {
-	names := make([]string, 0, t.NumField())
-	for i := 0; i < t.NumField(); i++ {
-		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
-func (s *server) overview(w http.ResponseWriter, r *http.Request) {
-	asOf, err := dayParam(r, "date")
-	if err != nil {
-		badRequest(w, "%s", err)
-		return
-	}
-	rows, err := s.Data.Overview(r.Context(), asOf)
-	if err != nil {
-		s.fail(w, r, "reading the overview failed", err)
-		return
-	}
-	s.writeRows(w, r, rows)
-}
-
-func (s *server) positions(w http.ResponseWriter, r *http.Request) {
-	asOf, err := dayParam(r, "date")
-	if err != nil {
-		badRequest(w, "%s", err)
-		return
-	}
-	rows, err := s.Data.Positions(r.Context(), asOf)
-	if err != nil {
-		s.fail(w, r, "reading positions failed", err)
-		return
-	}
-	s.writeRows(w, r, rows)
-}
-
-func (s *server) cash(w http.ResponseWriter, r *http.Request) {
-	asOf, err := dayParam(r, "date")
-	if err != nil {
-		badRequest(w, "%s", err)
-		return
-	}
-	by := r.URL.Query().Get("by")
-	if by != "" && by != "currency" {
-		badRequest(w, "by must be currency")
-		return
-	}
-	rows, err := s.Data.Cash(r.Context(), asOf)
-	if err != nil {
-		s.fail(w, r, "reading cash failed", err)
-		return
-	}
-	if by == "" {
-		s.writeRows(w, r, rows)
-		return
-	}
-	out := []currencyCash{}
-	for _, g := range cashByCurrency(rows) {
-		out = append(out, g.currencyCash)
-	}
-	s.writeRows(w, r, out)
-}
 
 // currencyCash is all the cash held in one currency, in that currency.
 type currencyCash struct {
@@ -268,117 +118,6 @@ func deref(text *string) string {
 		return ""
 	}
 	return *text
-}
-
-func (s *server) valueHistory(w http.ResponseWriter, r *http.Request) {
-	from, err := dayParam(r, "from")
-	if err != nil {
-		badRequest(w, "%s", err)
-		return
-	}
-	to, err := dayParam(r, "to")
-	if err != nil {
-		badRequest(w, "%s", err)
-		return
-	}
-	end := s.Now().UTC()
-	if to != nil {
-		end = *to
-	}
-	start := end.AddDate(0, 0, -defaultHistoryDays)
-	if from != nil {
-		start = *from
-	}
-	rows, err := s.Data.ValueHistory(r.Context(), start, end)
-	if err != nil {
-		s.fail(w, r, "reading the value history failed", err)
-		return
-	}
-	s.writeRows(w, r, rows)
-}
-
-func (s *server) transactions(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	f := store.TransactionFilter{Connection: q.Get("connection"), Limit: maxTransactions}
-	if from, err := dayParam(r, "from"); err != nil {
-		badRequest(w, "%s", err)
-		return
-	} else if from != nil {
-		f.From = *from
-	}
-	if to, err := dayParam(r, "to"); err != nil {
-		badRequest(w, "%s", err)
-		return
-	} else if to != nil {
-		f.To = to.AddDate(0, 0, 1) // the whole last day
-	}
-	if text := q.Get("limit"); text != "" {
-		n, err := strconv.Atoi(text)
-		if err != nil || n < 1 {
-			badRequest(w, "limit must be a positive number")
-			return
-		}
-		f.Limit = min(n, maxTransactions)
-	}
-	rows, err := s.Data.Transactions(r.Context(), f)
-	if err != nil {
-		s.fail(w, r, "reading transactions failed", err)
-		return
-	}
-	s.writeRows(w, r, rows)
-}
-
-func (s *server) holdings(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Data.Holdings(r.Context())
-	if err != nil {
-		s.fail(w, r, "reading holdings failed", err)
-		return
-	}
-	s.writeRows(w, r, rows)
-}
-
-func (s *server) allocation(w http.ResponseWriter, r *http.Request) {
-	by := r.URL.Query().Get("by")
-	if by == "" {
-		by = "asset_class"
-	}
-	if by != "asset_class" && by != "broker" && by != "currency" {
-		badRequest(w, "by must be asset_class, broker or currency")
-		return
-	}
-	rows, err := s.Data.Allocation(r.Context(), by)
-	if err != nil {
-		s.fail(w, r, "reading the allocation failed", err)
-		return
-	}
-	s.writeRows(w, r, rows)
-}
-
-func (s *server) movers(w http.ResponseWriter, r *http.Request) {
-	days := 1
-	if text := r.URL.Query().Get("days"); text != "" {
-		n, err := strconv.Atoi(text)
-		if err != nil || (n != 1 && n != 7 && n != 30) {
-			badRequest(w, "days must be 1, 7 or 30")
-			return
-		}
-		days = n
-	}
-	rows, err := s.Data.Movers(r.Context(), days)
-	if err != nil {
-		s.fail(w, r, "reading movers failed", err)
-		return
-	}
-	s.writeRows(w, r, rows)
-}
-
-func (s *server) changes(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Data.Changes(r.Context())
-	if err != nil {
-		s.fail(w, r, "reading changes failed", err)
-		return
-	}
-	s.writeRows(w, r, rows)
 }
 
 // ---- page login

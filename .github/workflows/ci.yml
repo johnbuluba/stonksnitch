@@ -31,6 +31,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
+      - name: Generated code is what the API description generates
+        run: |
+          go generate ./...
+          git diff --exit-code -- api/ || { echo "run 'go generate ./...' and commit api/api.gen.go"; exit 1; }
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "run gofmt"; exit 1; }
       - run: go vet ./...

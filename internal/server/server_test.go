@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/johnbuluba/stonksnitch/internal/source"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/johnbuluba/stonksnitch/internal/source"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -1185,5 +1186,26 @@ func TestHealthSaysWhenTheBaseCurrencyHasNoRates(t *testing.T) {
 	f.data.baseUnrated = false
 	if body := f.do("GET", "/api/v1/health", readToken).Body.String(); !strings.Contains(body, `"ok"`) {
 		t.Errorf("health %s", body)
+	}
+}
+
+// A parameter given without a value counts as not given, and of one given
+// twice the first counts: what the hand-written handlers did.
+func TestEmptyAndRepeatedParameters(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
+	for _, target := range []string{"/api/v1/overview?date=", "/api/v1/transactions?limit=&from=&to=&connection=", "/api/v1/movers?days=&format=",
+		"/api/v1/transactions?limit=5&limit=6", "/api/v1/value-history?from=&to="} {
+		if rec := f.do("GET", target, readToken); rec.Code != 200 {
+			t.Errorf("%s: %d %s", target, rec.Code, rec.Body)
+		}
+	}
+	if f.data.filter.Limit != 5 {
+		t.Errorf("of limit=5&limit=6 the first counts, got %d", f.data.filter.Limit)
+	}
+	if got := f.data.moverDays; len(got) != 1 || got[0] != 1 {
+		t.Errorf("days= means one day, got %v", got)
+	}
+	if rec := f.do("GET", "/api/v1/raw?limit=", adminToken); rec.Code != 200 {
+		t.Errorf("raw?limit=: %d", rec.Code)
 	}
 }

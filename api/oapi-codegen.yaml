@@ -1,0 +1,7 @@
+# go generate ./api
+package: api
+output: api.gen.go
+generate:
+  std-http-server: true
+  strict-server: true
+  models: true

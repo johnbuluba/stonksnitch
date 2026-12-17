@@ -9,18 +9,16 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"github.com/johnbuluba/stonksnitch/internal/source"
 	"html/template"
-	"io"
 	"log/slog"
 	"net/http"
-	"path"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/johnbuluba/stonksnitch/api"
+	"github.com/swaggest/swgui/v5emb"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -84,14 +82,6 @@ type server struct {
 	Deps
 }
 
-type access int
-
-const (
-	open access = iota
-	read
-	admin
-)
-
 // New returns the HTTP handler.
 func New(d Deps) http.Handler {
 	if d.Now == nil {
@@ -109,22 +99,16 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.Handle("GET /metrics", s.metricsHandler())
 	mux.HandleFunc("GET /{$}", s.statusPage)
-	mux.HandleFunc("GET /api/v1/connections", s.auth(read, s.connections))
-	mux.HandleFunc("GET /api/v1/health", s.auth(read, s.health))
-	mux.HandleFunc("POST /api/v1/sync", s.auth(admin, s.sync))
-	mux.HandleFunc("POST /api/v1/connections/{name}/statements", s.auth(admin, s.upload))
-	mux.HandleFunc("GET /api/v1/raw", s.auth(admin, s.rawList))
-	mux.HandleFunc("GET /api/v1/raw/{id}", s.auth(admin, s.rawGet))
+	s.register(mux)
+	// The description of the API and a page to read and try it on. Both
+	// are open, like the description in the repository; a call made from
+	// the page needs a token like any other.
+	mux.HandleFunc("GET /api/v1/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+		_, _ = w.Write(api.Spec)
+	})
+	mux.Handle("GET /api/docs/", v5emb.New("stonksnitch API", "/api/v1/openapi.yaml", "/api/docs/"))
 	if d.Data != nil {
-		mux.HandleFunc("GET /api/v1/overview", s.auth(read, s.overview))
-		mux.HandleFunc("GET /api/v1/positions", s.auth(read, s.positions))
-		mux.HandleFunc("GET /api/v1/cash", s.auth(read, s.cash))
-		mux.HandleFunc("GET /api/v1/value-history", s.auth(read, s.valueHistory))
-		mux.HandleFunc("GET /api/v1/transactions", s.auth(read, s.transactions))
-		mux.HandleFunc("GET /api/v1/holdings", s.auth(read, s.holdings))
-		mux.HandleFunc("GET /api/v1/allocation", s.auth(read, s.allocation))
-		mux.HandleFunc("GET /api/v1/changes", s.auth(read, s.changes))
-		mux.HandleFunc("GET /api/v1/movers", s.auth(read, s.movers))
 		mux.HandleFunc("POST /login", s.login)
 		mux.HandleFunc("POST /logout", s.logout)
 	}
@@ -430,268 +414,3 @@ func (s *server) statusPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- API
-
-type apiConnection struct {
-	Name                string  `json:"name"`
-	Kind                string  `json:"kind"`
-	KindName            string  `json:"kind_name"`
-	State               string  `json:"state"`
-	Problem             string  `json:"problem,omitempty"`
-	Running             bool    `json:"running"`
-	ErrorClass          string  `json:"error_class,omitempty"`
-	Error               string  `json:"error,omitempty"`
-	ConsecutiveFailures int     `json:"consecutive_failures"`
-	LastRun             *string `json:"last_run"`
-	LastSuccess         *string `json:"last_success"`
-	NextDue             *string `json:"next_due"`
-	RawDocuments        int     `json:"raw_documents"`
-	KeyExpiresOn        *string `json:"key_expires_on"`
-}
-
-func stamp(t *time.Time) *string {
-	if t == nil {
-		return nil
-	}
-	s := t.UTC().Format(time.RFC3339)
-	return &s
-}
-
-func (s *server) connections(w http.ResponseWriter, r *http.Request) {
-	statuses, err := s.Engine.Statuses(r.Context())
-	if err != nil {
-		s.fail(w, r, "reading the connections failed", err)
-		return
-	}
-	out := make([]apiConnection, 0, len(statuses))
-	for _, st := range statuses {
-		c := apiConnection{
-			Name: st.Name, Kind: st.Kind, KindName: st.KindName, State: describe(st).State, Problem: st.Problem,
-			Running: st.Running, ErrorClass: st.ErrorClass, ConsecutiveFailures: st.ConsecutiveFailures,
-			LastSuccess: stamp(st.LastOK), NextDue: stamp(st.NextDue), RawDocuments: st.RawCount,
-		}
-		if st.LastRun != nil {
-			c.LastRun = stamp(&st.LastRun.StartedAt)
-			if st.ErrorClass != "" {
-				c.Error = describe(st).Detail
-			}
-		}
-		if st.KeyExpiresOn != nil {
-			day := st.KeyExpiresOn.Format(time.DateOnly)
-			c.KeyExpiresOn = &day
-		}
-		out = append(out, c)
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-type healthProblem struct {
-	Connection string `json:"connection"`
-	Class      string `json:"class"`
-	Message    string `json:"message"`
-}
-
-// health says in one answer whether anything needs the owner.
-func (s *server) health(w http.ResponseWriter, r *http.Request) {
-	statuses, err := s.Engine.Statuses(r.Context())
-	if err != nil {
-		s.fail(w, r, "reading the connections failed", err)
-		return
-	}
-	now := s.Now().UTC()
-	problems := []healthProblem{}
-	for _, st := range statuses {
-		switch {
-		case st.Problem != "":
-			problems = append(problems, healthProblem{st.Name, "not_configured", st.Problem})
-		case st.ErrorClass != "":
-			problems = append(problems, healthProblem{st.Name, st.ErrorClass, describe(st).Detail})
-		}
-		if st.KeyExpiresOn != nil {
-			if days := keyDays(*st.KeyExpiresOn, now); days < keyWarningDays {
-				msg := fmt.Sprintf("the key expires on %s", st.KeyExpiresOn.Format(time.DateOnly))
-				if days < 0 {
-					msg = fmt.Sprintf("the key expired on %s", st.KeyExpiresOn.Format(time.DateOnly))
-				}
-				problems = append(problems, healthProblem{st.Name, "key_expiring", msg})
-			}
-		}
-	}
-	if s.Data != nil {
-		if rated, err := s.Data.BaseCurrencyHasRates(r.Context()); err == nil && !rated {
-			base, _ := s.Data.BaseCurrency(r.Context())
-			problems = append(problems, healthProblem{"", "base_currency",
-				fmt.Sprintf("the ECB publishes no rate for the base currency %s: amounts in other currencies have no value", base)})
-		}
-	}
-	status := "ok"
-	if len(problems) > 0 {
-		status = "degraded"
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": status, "problems": problems})
-}
-
-// sync starts a sync of one connection, or of every usable one.
-func (s *server) sync(w http.ResponseWriter, r *http.Request) {
-	statuses, err := s.Engine.Statuses(r.Context())
-	if err != nil {
-		s.fail(w, r, "reading the connections failed", err)
-		return
-	}
-	want := r.URL.Query().Get("connection")
-	var names []string
-	found := false
-	for _, st := range statuses {
-		if want != "" && st.Name != want {
-			continue
-		}
-		found = true
-		switch {
-		case st.Problem != "":
-			if want != "" {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "the connection cannot be used: " + st.Problem})
-				return
-			}
-		case st.Running:
-			if want != "" {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "a sync of this connection is already running"})
-				return
-			}
-		default:
-			names = append(names, st.Name)
-		}
-	}
-	if want != "" && !found {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown connection"})
-		return
-	}
-	log := logging.From(r.Context())
-	for _, name := range names {
-		log.Info("sync requested through the API", "connection", name)
-		s.Engine.SyncInBackground(s.Background, name)
-	}
-	if names == nil {
-		names = []string{}
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"started": names})
-}
-
-type apiRaw struct {
-	ID          int64             `json:"id"`
-	Connection  string            `json:"connection"`
-	Endpoint    string            `json:"endpoint"`
-	AccountID   string            `json:"account_id,omitempty"`
-	ContentType string            `json:"content_type"`
-	PeriodStart *string           `json:"period_start,omitempty"`
-	PeriodEnd   *string           `json:"period_end,omitempty"`
-	SHA256      string            `json:"sha256"`
-	Meta        map[string]string `json:"meta,omitempty"`
-	FetchedAt   string            `json:"fetched_at"`
-}
-
-func day(t *time.Time) *string {
-	if t == nil {
-		return nil
-	}
-	s := t.Format(time.DateOnly)
-	return &s
-}
-
-func (s *server) rawList(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	limit := defaultRawList
-	if raw := q.Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be a positive number"})
-			return
-		}
-		limit = min(n, maxRawList)
-	}
-	docs, err := s.Raw.ListRaw(r.Context(), q.Get("connection"), q.Get("endpoint"), limit)
-	if err != nil {
-		s.fail(w, r, "listing raw documents failed", err)
-		return
-	}
-	out := make([]apiRaw, 0, len(docs))
-	for _, d := range docs {
-		out = append(out, apiRaw{
-			ID: d.ID, Connection: d.Connection, Endpoint: d.Endpoint, AccountID: d.AccountID, ContentType: d.ContentType,
-			PeriodStart: day(d.PeriodStart), PeriodEnd: day(d.PeriodEnd), SHA256: hex.EncodeToString(d.SHA256),
-			Meta: d.Meta, FetchedAt: d.FetchedAt.UTC().Format(time.RFC3339),
-		})
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// maxUpload is the largest file an upload may be.
-const maxUpload = 32 << 20
-
-// upload takes a file downloaded from a broker (an account statement) as
-// the body of the request and stores it for the connection.
-func (s *server) upload(w http.ResponseWriter, r *http.Request) {
-	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpload))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": fmt.Sprintf("the file is larger than %d MiB", maxUpload>>20)})
-			return
-		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the upload could not be read"})
-		return
-	}
-	if len(content) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send the file as the body of the request"})
-		return
-	}
-	// The name is kept for the owner's own reference only.
-	filename := path.Base(strings.ReplaceAll(r.URL.Query().Get("filename"), "\\", "/"))
-	if filename == "." || filename == "/" {
-		filename = ""
-	}
-	if len(filename) > 200 {
-		filename = filename[:200]
-	}
-	name := r.PathValue("name")
-	id, isNew, err := s.Engine.Import(r.Context(), name, filename, content)
-	switch {
-	case errors.Is(err, engine.ErrUnknownConnection):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown connection"})
-	case errors.Is(err, engine.ErrNoImport):
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-	case err != nil && source.ClassOf(err) == source.ClassBadResponse:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-	case err != nil:
-		s.fail(w, r, "storing the file failed", err)
-	default:
-		status := http.StatusOK
-		if isNew {
-			status = http.StatusCreated
-		}
-		// It is read in the background; the page and /api/v1/status
-		// say when a document could not be read.
-		writeJSON(w, status, map[string]any{"id": id, "new": isNew, "connection": name})
-	}
-}
-
-func (s *server) rawGet(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the id must be a number"})
-		return
-	}
-	doc, err := s.Raw.GetRaw(r.Context(), id)
-	if err != nil {
-		s.fail(w, r, "reading a raw document failed", err)
-		return
-	}
-	if doc == nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such document"})
-		return
-	}
-	// Stored bytes come from outside: a browser must not interpret them.
-	w.Header().Set("Content-Type", doc.ContentType)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	w.Header().Set("Content-Disposition", "attachment")
-	_, _ = w.Write(doc.Content)
-}

@@ -31,6 +31,17 @@
       "datasourceTemplate": "go"
     },
     {
+      "description": "The code generator pinned in a go:generate line",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/\\.go$/"
+      ],
+      "matchStrings": [
+        "//go:generate go run (?<depName>[^@\\s]+?)(?:/cmd/[^@\\s]+)?@(?<currentValue>v\\S+)"
+      ],
+      "datasourceTemplate": "go"
+    },
+    {
       "description": "The base image ko builds on",
       "customType": "regex",
       "managerFilePatterns": [

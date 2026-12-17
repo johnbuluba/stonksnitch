@@ -19,6 +19,8 @@ export STONKSNITCH_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/po
 gofmt -l . && go vet ./... && go test -race ./...
 ```
 
+`task check` does the same and more, if you have [Task](https://taskfile.dev).
+
 Without the variable the database tests are skipped; CI runs them, with
 `golangci-lint` and `govulncheck`. Tests never call a broker.
 
@@ -26,6 +28,10 @@ Without the variable the database tests are skipped; CI runs them, with
 - Logging goes through `log/slog` only; a secret must never reach a log.
 - A change to how answers are mapped needs a higher `Version` in
   `internal/normalise`, or stored answers keep their old reading.
+- The API is changed in `api/openapi.yaml` first; `go generate ./...`
+  (or `task generate`) then updates `api/api.gen.go`, which is committed.
+  A new route also needs its line in the `routes` table of
+  `internal/server/api.go`, which says who may call it.
 - Database changes are new migration files in
   `internal/store/migrations`, never edits to old ones.
 

@@ -36,7 +36,12 @@
    values in the base currency from the ECB rates (`internal/fx`) at read
    time, through the database function `to_base` that the view
    `portfolio_daily` uses too. The base currency is copied from the config
-   into the `settings` table at start.
+   into the `settings` table at start. The HTTP API is described in
+   `api/openapi.yaml`; the routes, parameter parsing and response types
+   (`api/api.gen.go`) are generated from it with oapi-codegen, and
+   `internal/server/api.go` is the behaviour behind them. CSV columns still
+   come from the stored rows, whose field order is the order export files
+   have always had; a test holds them against the described fields.
 
 ## Rules the code keeps
 

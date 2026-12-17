@@ -1,0 +1,619 @@
+# The contract of stonksnitch's API. internal/server implements the handler
+# interface generated from this file (go generate ./api), so a route, a
+# parameter or a field exists in the code only when it is described here.
+openapi: 3.0.3
+info:
+  title: stonksnitch
+  version: "1"
+  description: |
+    Read-only gateway to your brokers: positions, cash, totals and
+    transactions of every connected account, valued in one base currency.
+
+    Amounts are JSON strings, exactly as stored, so no precision is lost.
+    A null amount means "not known", never zero. Fields ending in `_base`
+    are in the base currency named in the `X-Stonksnitch-Base-Currency`
+    header. Every data route also answers `?format=csv`.
+  license: {name: AGPL-3.0-or-later}
+servers:
+  - url: /
+tags:
+  - {name: data, description: The normalised data. Needs the read token.}
+  - {name: service, description: The state of the service and its connections.}
+  - {name: admin, description: Raw broker answers, uploads and manual syncs. Needs the admin token.}
+paths:
+  /api/v1/overview:
+    get:
+      operationId: getOverview
+      tags: [data]
+      summary: One row per account - positions, cash and total in the base currency, and the broker's own total
+      security: [{bearer: [read]}]
+      parameters:
+        - {$ref: '#/components/parameters/date'}
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/OverviewRow'}}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/positions:
+    get:
+      operationId: getPositions
+      tags: [data]
+      summary: Every position on each account's latest snapshot day
+      security: [{bearer: [read]}]
+      parameters:
+        - {$ref: '#/components/parameters/date'}
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/PositionRow'}}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/cash:
+    get:
+      operationId: getCash
+      tags: [data]
+      summary: Cash balances in their own currency; by=currency adds them up per currency over all brokers
+      security: [{bearer: [read]}]
+      parameters:
+        - {$ref: '#/components/parameters/date'}
+        - {$ref: '#/components/parameters/cashBy'}
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {oneOf: [{type: array, items: {$ref: '#/components/schemas/CashRow'}}, {type: array, items: {$ref: '#/components/schemas/CurrencyCash'}}]}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/value-history:
+    get:
+      operationId: getValueHistory
+      tags: [data]
+      summary: What each account was worth per day; the last year unless a range is given
+      security: [{bearer: [read]}]
+      parameters:
+        - {$ref: '#/components/parameters/from'}
+        - {$ref: '#/components/parameters/to'}
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ValueRow'}}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/transactions:
+    get:
+      operationId: getTransactions
+      tags: [data]
+      summary: Movements, newest first; at most 10000 in one answer
+      security: [{bearer: [read]}]
+      parameters:
+        - {$ref: '#/components/parameters/connectionFilter'}
+        - {$ref: '#/components/parameters/from'}
+        - {$ref: '#/components/parameters/to'}
+        - {$ref: '#/components/parameters/limit'}
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/TransactionRow'}}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/holdings:
+    get:
+      operationId: getHoldings
+      tags: [data]
+      summary: Each instrument once, over all brokers, largest first
+      security: [{bearer: [read]}]
+      parameters:
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/HoldingRow'}}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/allocation:
+    get:
+      operationId: getAllocation
+      tags: [data]
+      summary: Everything held, split by asset class, broker or currency
+      security: [{bearer: [read]}]
+      parameters:
+        - {$ref: '#/components/parameters/allocationBy'}
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/AllocationRow'}}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/changes:
+    get:
+      operationId: getChanges
+      tags: [data]
+      summary: How the total and each account moved over 1, 7 and 30 days
+      security: [{bearer: [read]}]
+      parameters:
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ChangeRow'}}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/movers:
+    get:
+      operationId: getMovers
+      tags: [data]
+      summary: How each holding moved over 1, 7 or 30 days, largest gain first
+      security: [{bearer: [read]}]
+      parameters:
+        - {$ref: '#/components/parameters/days'}
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/MoverRow'}}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/connections:
+    get:
+      operationId: getConnections
+      tags: [service]
+      summary: Every connection - state, last and next sync, failures, key expiry
+      security: [{bearer: [read]}]
+      responses:
+        "200":
+          description: The connections.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Connection'}}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      tags: [service]
+      summary: ok or degraded, with the list of what needs you
+      security: [{bearer: [read]}]
+      responses:
+        "200":
+          description: The state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/sync:
+    post:
+      operationId: startSync
+      tags: [admin]
+      summary: Start a sync now - of one connection, or of every usable one
+      security: [{bearer: [admin]}]
+      parameters:
+        - {$ref: '#/components/parameters/connectionFilter'}
+      responses:
+        "202":
+          description: Started in the background.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SyncStarted'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {$ref: '#/components/responses/Conflict'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/connections/{name}/statements:
+    post:
+      operationId: uploadStatement
+      tags: [admin]
+      summary: Store a file downloaded from the broker (an account statement), sent as the body
+      security: [{bearer: [admin]}]
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}, description: name of the connection}
+        - {name: filename, in: query, schema: {type: string}, description: kept for your own reference only}
+      requestBody:
+        required: true
+        description: The file itself, at most 32 MiB.
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "200":
+          description: The same file was stored before.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Stored'}
+        "201":
+          description: Stored; it is read in the background.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Stored'}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "413": {$ref: '#/components/responses/TooLarge'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/raw:
+    get:
+      operationId: listRaw
+      tags: [admin]
+      summary: The stored broker answers, newest first, without their content
+      security: [{bearer: [admin]}]
+      parameters:
+        - {$ref: '#/components/parameters/connectionFilter'}
+        - {name: endpoint, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1}, description: 50 unless given; at most 500}
+      responses:
+        "200":
+          description: The documents.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/RawDocument'}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/raw/{id}:
+    get:
+      operationId: getRaw
+      tags: [admin]
+      summary: One stored broker answer, byte for byte
+      security: [{bearer: [admin]}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        "200":
+          description: The answer as the broker gave it, with its own content type, as an attachment.
+          headers:
+            Content-Disposition: {schema: {type: string}}
+            Content-Security-Policy: {schema: {type: string}}
+            X-Content-Type-Options: {schema: {type: string}}
+          content:
+            "*/*":
+              schema: {type: string, format: binary}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "500": {$ref: '#/components/responses/Internal'}
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: The read token (api.read_token) or the admin token (api.admin_token). The admin token may do everything the read token may.
+  headers:
+    BaseCurrency:
+      description: Code of the currency the `_base` figures are in.
+      schema: {type: string}
+    Rebuilding:
+      description: Set to true while the data is being made again from the stored answers and is therefore incomplete.
+      schema: {type: string}
+  parameters:
+    format: {name: format, in: query, schema: {$ref: '#/components/schemas/Format'}, description: json unless given}
+    date: {name: date, in: query, schema: {type: string, format: date}, description: the latest snapshot on or before this day; today unless given}
+    from: {name: from, in: query, schema: {type: string, format: date}, description: first day}
+    to: {name: to, in: query, schema: {type: string, format: date}, description: last day, inclusive}
+    limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 10000}}
+    days: {name: days, in: query, schema: {type: integer}, description: '1, 7 or 30; 1 unless given'}
+    connectionFilter: {name: connection, in: query, schema: {type: string}, description: name of one connection}
+    cashBy: {name: by, in: query, schema: {type: string}, description: 'currency, to add the balances up per currency'}
+    allocationBy: {name: by, in: query, schema: {type: string}, description: 'asset_class, broker or currency; asset_class unless given'}
+  responses:
+    BadRequest:
+      description: A parameter or the body is not usable.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unauthorized:
+      description: No bearer token, or not one that may do this.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    NotFound:
+      description: No such connection or document.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Conflict:
+      description: The connection cannot be used, or its sync is already running.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    TooLarge:
+      description: The file is larger than 32 MiB.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Internal:
+      description: The service failed; the log says why.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  schemas:
+    Format:
+      type: string
+      enum: [json, csv]
+    OverviewRow:
+      description: "One account: what it is worth, and how what was read compares with the broker's own figure."
+      type: object
+      required: [connection, account, as_of, positions, positions_base, cash_base, total_base, unpriced, broker_currency, broker_total, broker_total_base, base_currency, computed_total, difference, difference_ratio]
+      properties:
+        connection: {type: string}
+        account: {type: string}
+        as_of: {type: string, description: "day of the snapshot, YYYY-MM-DD"}
+        positions: {type: integer, description: "number of positions"}
+        positions_base: {type: string, nullable: true, description: "value of the positions, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        cash_base: {type: string, nullable: true, description: "cash, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        total_base: {type: string, nullable: true, description: "positions plus cash, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        unpriced: {type: integer, description: "holdings left out of the base figures because their currency has no rate"}
+        broker_currency: {type: string, nullable: true, description: "currency of the broker's own total"}
+        broker_total: {type: string, nullable: true, description: "the broker's own total, in its currency"}
+        broker_total_base: {type: string, nullable: true, description: "the broker's own total, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        base_currency: {type: string, description: "code of the base currency"}
+        computed_total: {type: string, nullable: true, description: "positions plus cash as read, in the broker's currency"}
+        difference: {type: string, nullable: true, description: "computed minus broker total"}
+        difference_ratio: {type: string, nullable: true, description: "difference as a share of the broker total"}
+    PositionRow:
+      description: "One position on its latest snapshot day."
+      type: object
+      required: [connection, account, as_of, symbol, isin, name, asset_class, side, leverage, copied_from, quantity, price, currency, equity, exposure, cost, unrealised_pnl, equity_base, exposure_base]
+      properties:
+        connection: {type: string}
+        account: {type: string}
+        as_of: {type: string, description: "day of the snapshot, YYYY-MM-DD"}
+        symbol: {type: string}
+        isin: {type: string}
+        name: {type: string}
+        asset_class: {type: string}
+        side: {type: string, description: "long or short"}
+        leverage: {type: integer}
+        copied_from: {type: string, description: "the trader copied, for a position inside a copied portfolio"}
+        quantity: {type: string}
+        price: {type: string}
+        currency: {type: string}
+        equity: {type: string, description: "what the position is worth to the owner, in its currency"}
+        exposure: {type: string, description: "the market value it controls, in its currency"}
+        cost: {type: string, nullable: true}
+        unrealised_pnl: {type: string, nullable: true}
+        equity_base: {type: string, nullable: true, description: "equity, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        exposure_base: {type: string, nullable: true, description: "exposure, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+    CashRow:
+      description: "One cash balance, in the currency it is held in."
+      type: object
+      required: [connection, account, as_of, currency, bucket, copied_from, amount, amount_base]
+      properties:
+        connection: {type: string}
+        account: {type: string}
+        as_of: {type: string, description: "day of the snapshot, YYYY-MM-DD"}
+        currency: {type: string}
+        bucket: {type: string, description: "available, or what it is set aside for"}
+        copied_from: {type: string}
+        amount: {type: string}
+        amount_base: {type: string, nullable: true, description: "amount, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+    CurrencyCash:
+      description: "All the cash held in one currency over all brokers, in that currency."
+      type: object
+      required: [currency, amount, amount_base, brokers]
+      properties:
+        currency: {type: string}
+        amount: {type: string}
+        amount_base: {type: string, nullable: true, description: "amount, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        brokers: {type: string, description: "the brokers holding it, comma-separated"}
+    ValueRow:
+      description: "What one account was worth on one day."
+      type: object
+      required: [date, connection, account, total_base, source]
+      properties:
+        date: {type: string, description: "YYYY-MM-DD"}
+        connection: {type: string}
+        account: {type: string}
+        total_base: {type: string, nullable: true, description: "total, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        source: {type: string, description: "broker (the broker's own total), computed (positions plus cash in the broker's currency) or snapshot (converted one by one)"}
+    TransactionRow:
+      description: "One movement: a trade, dividend, fee, deposit and so on."
+      type: object
+      required: [time, connection, account, id, type, broker_type, asset_class, symbol, isin, name, quantity, price, currency, amount, amount_base, fee, fee_currency, copied]
+      properties:
+        time: {type: string, description: "UTC, RFC 3339"}
+        connection: {type: string}
+        account: {type: string}
+        id: {type: string, description: "the broker's id of the movement"}
+        type: {type: string}
+        broker_type: {type: string, description: "the broker's own name for the kind of movement"}
+        asset_class: {type: string}
+        symbol: {type: string}
+        isin: {type: string}
+        name: {type: string}
+        quantity: {type: string, nullable: true}
+        price: {type: string, nullable: true}
+        currency: {type: string}
+        amount: {type: string, nullable: true, description: "money moved, in currency; negative when paid"}
+        amount_base: {type: string, nullable: true, description: "amount, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        fee: {type: string, nullable: true}
+        fee_currency: {type: string}
+        copied: {type: boolean, description: "inside a copied portfolio"}
+    HoldingRow:
+      description: "One instrument over all brokers."
+      type: object
+      required: [symbol, name, isin, market, asset_class, form, matched_by, brokers, positions, quantity, equity_base, exposure_base, unrealised_pnl_base, share]
+      properties:
+        symbol: {type: string}
+        name: {type: string}
+        isin: {type: string}
+        market: {type: string, description: "country of the listing; EU for an unnamed European one"}
+        asset_class: {type: string}
+        form: {type: string, description: "how it is held: owned, or as a CFD"}
+        matched_by: {type: string, description: "set to ticker when brokers were matched by ticker alone"}
+        brokers: {type: string, description: "comma-separated"}
+        positions: {type: integer}
+        quantity: {type: string}
+        equity_base: {type: string, nullable: true, description: "equity, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        exposure_base: {type: string, nullable: true, description: "exposure, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        unrealised_pnl_base: {type: string, nullable: true, description: "unrealised gain, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        share: {type: string, nullable: true, description: "share of all positions, 0 to 1"}
+    AllocationRow:
+      description: "One slice of everything held, cash included."
+      type: object
+      required: [bucket, value_base, share]
+      properties:
+        bucket: {type: string}
+        value_base: {type: string, nullable: true, description: "value, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        share: {type: string, nullable: true, description: "share of the total, 0 to 1"}
+    ChangeRow:
+      description: "How one account's total moved. The first row, with an empty connection, is the whole portfolio."
+      type: object
+      required: [connection, account, as_of, total_base, change_1d, pct_1d, change_7d, pct_7d, change_30d, pct_30d]
+      properties:
+        connection: {type: string}
+        account: {type: string}
+        as_of: {type: string, description: "YYYY-MM-DD"}
+        total_base: {type: string, nullable: true, description: "total, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        change_1d: {type: string, nullable: true}
+        pct_1d: {type: string, nullable: true}
+        change_7d: {type: string, nullable: true}
+        pct_7d: {type: string, nullable: true}
+        change_30d: {type: string, nullable: true}
+        pct_30d: {type: string, nullable: true}
+    MoverRow:
+      description: "How one holding moved over the period, over the positions held in the same quantity on both days."
+      type: object
+      required: [symbol, name, isin, market, form, brokers, positions, compared, equity_base, price_change, value_change_base]
+      properties:
+        symbol: {type: string}
+        name: {type: string}
+        isin: {type: string}
+        market: {type: string}
+        form: {type: string}
+        brokers: {type: string}
+        positions: {type: integer}
+        compared: {type: integer, description: "positions held in the same quantity on both days"}
+        equity_base: {type: string, nullable: true, description: "equity, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+        price_change: {type: string, nullable: true, description: "price change in its own currency, as a ratio"}
+        value_change_base: {type: string, nullable: true, description: "gain or loss, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+    Connection:
+      description: "One connection to a broker and how its syncs are going."
+      type: object
+      required: [name, kind, kind_name, state, running, consecutive_failures, last_run, last_success, next_due, raw_documents, key_expires_on]
+      properties:
+        name: {type: string}
+        kind: {type: string}
+        kind_name: {type: string}
+        state: {type: string}
+        problem: {type: string, description: "why it cannot be used"}
+        running: {type: boolean}
+        error_class: {type: string}
+        error: {type: string}
+        consecutive_failures: {type: integer}
+        last_run: {type: string, nullable: true, description: "RFC 3339"}
+        last_success: {type: string, nullable: true, description: "RFC 3339"}
+        next_due: {type: string, nullable: true, description: "RFC 3339"}
+        raw_documents: {type: integer}
+        key_expires_on: {type: string, nullable: true, description: "YYYY-MM-DD"}
+    HealthProblem:
+      description: "Something that needs the owner."
+      type: object
+      required: [connection, class, message]
+      properties:
+        connection: {type: string, description: "empty for a problem of the service itself"}
+        class: {type: string}
+        message: {type: string}
+    Health:
+      type: object
+      required: [status, problems]
+      properties:
+        status: {type: string, enum: [ok, degraded]}
+        problems: {type: array, items: {$ref: '#/components/schemas/HealthProblem'}}
+    SyncStarted:
+      type: object
+      required: [started]
+      properties:
+        started: {type: array, items: {type: string}, description: the connections a sync was started for}
+    RawDocument:
+      description: "One stored broker answer, without its content."
+      type: object
+      required: [id, connection, endpoint, content_type, sha256, fetched_at]
+      properties:
+        id: {type: integer, format: int64}
+        connection: {type: string}
+        endpoint: {type: string}
+        account_id: {type: string}
+        content_type: {type: string}
+        period_start: {type: string, description: "YYYY-MM-DD"}
+        period_end: {type: string, description: "YYYY-MM-DD"}
+        sha256: {type: string}
+        meta: {type: object, additionalProperties: {type: string}}
+        fetched_at: {type: string, description: "RFC 3339"}
+    Stored:
+      type: object
+      required: [id, new, connection]
+      properties:
+        id: {type: integer, format: int64, description: "id of the stored document"}
+        new: {type: boolean, description: "false when the same file was stored before"}
+        connection: {type: string}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
