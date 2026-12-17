@@ -60,7 +60,8 @@ serviceMonitor:
 
 prometheusRule:
   # -- Create a PrometheusRule with the project's alerts: key problem, key
-  # expiring, sync failing, sync stale, scheduler stuck, service down.
+  # expiring, sync failing, sync stale, scheduler stuck, service down, answers
+  # that cannot be read, reconciliation off.
   enabled: false
   # -- Extra labels on the PrometheusRule.
   labels: {}

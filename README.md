@@ -6,18 +6,45 @@ A read-only, self-hosted gateway to your broker accounts. Brokers plug in on
 one side; on the other, one service holds what they report and hands it to
 whatever wants to read it. Think of what Prowlarr is for indexers.
 
-**Status: stage 0.** stonksnitch connects to the brokers on a schedule and
-stores every answer, untouched, in PostgreSQL. It does not yet turn those
-answers into positions, values and transactions: that is the next stage, and
-it is being written against real stored answers instead of documentation.
-The broker modules were built from the brokers' documentation and have not
-all been run against live accounts yet.
+**Status: stage 1.** stonksnitch connects to the brokers on a schedule, stores
+every answer untouched in PostgreSQL, and turns those answers into
+positions, cash, account totals with their history, and transactions, all
+with euro values. The mappings were written against real answers of the
+three brokers below. Not yet there: dated dividends, deposits and fees for
+eToro (its API does not have them; a statement import is planned).
 
 | Broker | How | What is fetched |
 |---|---|---|
 | Interactive Brokers | Flex Web Service | Activity Flex statements (trades, cash, positions, corporate actions) |
 | Freedom24 | Tradernet API, signed key pair | positions and cash, trades, cash flows, monthly broker report |
 | eToro | public API, Real key with Read permission | portfolio (incl. CFDs and copies), balances, trade history, instruments |
+
+## What you get
+
+- **Positions** valued by the broker itself, so nothing depends on a price
+  feed. A leveraged position has two figures: its *equity* (what it adds to
+  your account: the money put in plus the result so far) and its *exposure*
+  (its size in the market). Totals add up equity, never exposure.
+- **Copies** (eToro): every copied position, marked with the trader it is
+  copied from, plus the money the copy holds uninvested.
+- **Cash** per currency.
+- **Account totals in euro**, with history: the broker's own daily figure
+  where it has one (IBKR and eToro go back a year), otherwise the sum of
+  what was read.
+- **A check**: positions plus cash are compared with the broker's own total
+  for the account. The difference is shown on the page, exported and
+  available as a metric. It is normally a few hundredths of a percent.
+- **Transactions**: trades, currency conversions, deposits, withdrawals,
+  dividends, withholding tax, fees.
+
+Euro values use the European Central Bank's daily reference rate of the
+day, or the latest earlier one. A holding in a currency the ECB does not
+publish has no euro value and is counted as "unpriced", never as zero.
+
+Two kinds of Freedom24 cash rows are left out on purpose: the commission of
+a trade (it is already that trade's fee) and holds with their releases (no
+money moves). A row whose type is not known is kept as `OTHER` with the
+broker's own label and counted in a metric.
 
 ## Safety model
 
@@ -80,6 +107,7 @@ Commands:
 |---|---|
 | `stonksnitch serve` | the service: scheduled syncs, API, status page, metrics |
 | `stonksnitch sync [--connection NAME]` | sync once and exit; safe beside a running service (a connection is only ever synced by one process at a time) |
+| `stonksnitch normalise [--rebuild]` | read stored answers not yet turned into records; with `--rebuild`, all of them again |
 | `stonksnitch config check` | print the effective configuration with secrets masked, and each connection's state |
 | `stonksnitch migrate up \| down \| status` | database migrations (also applied by `serve` and `sync`) |
 | `stonksnitch version` | print the version |
@@ -175,11 +203,25 @@ statement file in a later stage.
 | `GET /api/v1/connections` | read | every connection: state, last and next sync, failures, key expiry |
 | `GET /api/v1/health` | read | `ok` or `degraded`, with the list of what needs you |
 | `POST /api/v1/sync[?connection=NAME]` | admin | start a sync now (`202`); `409` if it is running or not usable |
+| `GET /api/v1/overview[?date=]` | read | one row per account: positions, cash and total in euro, the broker's own total, the difference |
+| `GET /api/v1/positions[?date=]` | read | every position of each account's latest snapshot (or the latest on or before `date`) |
+| `GET /api/v1/cash[?date=]` | read | cash balances |
+| `GET /api/v1/value-history[?from=&to=]` | read | each account's value per day; the last 365 days by default |
+| `GET /api/v1/transactions[?connection=&from=&to=&limit=]` | read | movements, newest first |
 | `GET /api/v1/raw?connection=&endpoint=&limit=` | admin | stored answers, newest first, without content |
 | `GET /api/v1/raw/{id}` | admin | one stored answer, exactly as the broker sent it |
 
-The status page shows sync state only. Put the service behind your VPN or
-an authenticating proxy anyway: later stages add account values to it.
+Add `?format=csv` to any of the five data routes for CSV: the same rows and
+columns as the JSON, amounts as exact decimal text, an empty cell where a
+value is not known.
+
+```sh
+curl -H "Authorization: Bearer $READ_TOKEN" "http://localhost:8080/api/v1/positions?format=csv" > positions.csv
+```
+
+The status page shows sync state to anyone who can reach it. Account values
+appear after logging in on the page with the read token. Keep the service
+behind your VPN or an authenticating proxy anyway.
 
 ## Monitoring
 
@@ -217,13 +259,17 @@ kinds and classes, never account data):
 | `raw_documents{connection}`, `raw_bytes{connection}`, `raw_documents_new_total{connection}` | what is stored |
 | `connection_key_expiry_timestamp_seconds{connection}` | from `key_expires_on` |
 | `broker_requests_total{kind,method,status}`, `broker_request_duration_seconds{kind}`, `broker_retries_total{kind,reason}` | every request sent to a broker |
+| `normalise_errors{connection}` | stored answers that could not be read |
+| `unknown_rows{connection}` | rows kept as `OTHER` |
+| `reconciliation_difference_ratio{connection}` | what was read minus the broker's total, as a fraction; no amount of money is ever a metric |
 | `scheduler_last_tick_timestamp_seconds` | the scheduler is alive |
 | `http_requests_total{route,status}` | requests to stonksnitch itself |
 | `build_info{version}` | always 1 |
 
 [`charts/stonksnitch/files/alert-rules.yaml`](charts/stonksnitch/files/alert-rules.yaml)
-has six alerts built on them: key problem, key expiring, sync failing, sync
-stale, scheduler stuck, service down. The chart installs them with
+has eight alerts built on them: key problem, key expiring, sync failing,
+sync stale, scheduler stuck, service down, answers that cannot be read, and
+a reconciliation that is off. The chart installs them with
 `prometheusRule.enabled`; without the chart, load the file with `rule_files:`.
 
 ## Logging
@@ -257,7 +303,10 @@ real account data.
 
 Layout: `internal/source` is the broker interface, the read-only HTTP client
 and the failure classes; each broker is a package below it that registers
-itself. `internal/engine` runs and schedules syncs, `internal/store` is
+itself and maps its own answers (`normalise.go`). `internal/normalise` runs
+the mappings over stored answers; raising its `Version` makes every answer
+be read again, which is how a corrected mapping reaches old data.
+`internal/engine` runs and schedules syncs, `internal/store` is
 PostgreSQL (Bun over raw SQL, migrations in `internal/store/migrations`),
 `internal/server` is HTTP. A new broker is one package plus a blank import
 in `cmd/stonksnitch/commands.go`.

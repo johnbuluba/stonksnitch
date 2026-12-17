@@ -18,7 +18,7 @@ import (
 // Version is the version of the mappings. Raising it makes every stored
 // document be read again, which is how a corrected mapping reaches data
 // that was already stored.
-const Version = 1
+const Version = 2
 
 const metaVersion = "normalise_version"
 

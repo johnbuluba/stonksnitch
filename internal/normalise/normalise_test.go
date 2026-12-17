@@ -165,15 +165,15 @@ func TestEmptyPortfolioIsNotBelievedForAnAccountThatHeldSomething(t *testing.T) 
 
 func TestVersionChangeRebuilds(t *testing.T) {
 	db := newDB(raw("e", "one"))
-	db.meta[metaVersion] = "0"
+	db.meta[metaVersion] = "1"
 	db.done[1] = "ok"
 	res, err := runner(db).Run(ctx)
-	if err != nil || db.resets != 1 || res.Documents != 1 || db.meta[metaVersion] != "1" {
+	if err != nil || db.resets != 1 || res.Documents != 1 || db.meta[metaVersion] != "2" {
 		t.Errorf("resets %d, result %+v, meta %v, %v", db.resets, res, db.meta, err)
 	}
 	// A first start has nothing to throw away.
 	first := newDB(raw("e", "one"))
-	if _, err := runner(first).Run(ctx); err != nil || first.resets != 0 || first.meta[metaVersion] != "1" {
+	if _, err := runner(first).Run(ctx); err != nil || first.resets != 0 || first.meta[metaVersion] != "2" {
 		t.Errorf("first start: resets %d, meta %v", first.resets, first.meta)
 	}
 }

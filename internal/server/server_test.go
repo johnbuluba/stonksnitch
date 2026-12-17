@@ -791,7 +791,8 @@ func TestDataMetricsCarryNoMoney(t *testing.T) {
 	for _, want := range []string{
 		`stonksnitch_normalise_errors{connection="etoro"} 2`,
 		`stonksnitch_unknown_rows{connection="etoro"} 3`,
-		`stonksnitch_reconciliation_difference_ratio{account="U0000000",connection="ibkr"} 0.060857`,
+		`stonksnitch_reconciliation_difference_ratio{connection="ibkr"} 0.060857`,
+		`stonksnitch_reconciliation_difference_ratio{connection="etoro"} -5e-05`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics lack %s", want)
@@ -802,8 +803,12 @@ func TestDataMetricsCarryNoMoney(t *testing.T) {
 			t.Errorf("an amount (%s) is in the metrics", amount)
 		}
 	}
-	if strings.Contains(body, `reconciliation_difference_ratio{account="freedom24"`) {
-		t.Error("a ratio for an account without a broker total")
+	if strings.Contains(body, `reconciliation_difference_ratio{connection="freedom24"`) {
+		t.Error("a ratio for a connection without a broker total")
+	}
+	// Account numbers identify a person: they are never a label.
+	if strings.Contains(body, "U0000000") || strings.Contains(body, `account="`) {
+		t.Error("an account id is in the metrics")
 	}
 }
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"time"
 
@@ -82,7 +83,7 @@ func NewMetrics(reg prometheus.Registerer, version string) *Metrics {
 	}
 	m.normaliseErrors = gauge("normalise_errors", "Stored broker answers that could not be turned into records.", "connection")
 	m.unknownRows = gauge("unknown_rows", "Rows kept as OTHER because their type is not known.", "connection")
-	m.reconciliation = gauge("reconciliation_difference_ratio", "What was read (positions plus cash) minus the broker's own account total, as a fraction of that total.", "connection", "account")
+	m.reconciliation = gauge("reconciliation_difference_ratio", "What was read (positions plus cash) minus the broker's own account total, as a fraction of that total; the largest of the connection's accounts.", "connection")
 	reg.MustRegister(m.normaliseErrors, m.unknownRows, m.reconciliation)
 	m.stateGauges = []*prometheus.GaugeVec{m.configured, m.lastSuccess, m.lastRun, m.lastRunOK, m.failing,
 		m.consecutive, m.running, m.rawDocuments, m.rawBytes, m.keyExpiry}
@@ -173,14 +174,24 @@ func (m *Metrics) setData(ctx context.Context, data Data) {
 		}
 	}
 	if rows, err := data.Overview(ctx, nil); err == nil {
-		m.reconciliation.Reset()
+		// One figure per connection, the account that is furthest off:
+		// an account number identifies a person and is never a label.
+		worst := map[string]float64{}
 		for _, r := range rows {
 			if r.DifferenceRatio == nil {
 				continue
 			}
-			if ratio, err := strconv.ParseFloat(*r.DifferenceRatio, 64); err == nil {
-				m.reconciliation.WithLabelValues(r.Connection, r.Account).Set(ratio)
+			ratio, err := strconv.ParseFloat(*r.DifferenceRatio, 64)
+			if err != nil {
+				continue
 			}
+			if current, seen := worst[r.Connection]; !seen || math.Abs(ratio) > math.Abs(current) {
+				worst[r.Connection] = ratio
+			}
+		}
+		m.reconciliation.Reset()
+		for conn, ratio := range worst {
+			m.reconciliation.WithLabelValues(conn).Set(ratio)
 		}
 	}
 }

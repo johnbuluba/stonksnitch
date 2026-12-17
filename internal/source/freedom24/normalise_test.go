@@ -74,6 +74,11 @@ func TestNormaliseTrades(t *testing.T) {
 	if fx.Type != model.FX || fx.AssetClass != model.Currency {
 		t.Errorf("currency trade %+v", fx)
 	}
+	// With the server-time flag the broker writes the date with a space.
+	spaced := norm(t, "trades", strings.ReplaceAll(body, "2026-12-10T12:00:00.000", "2026-12-10 12:00:00.000"), map[string]string{"server_time": "1"})
+	if !spaced.Transactions[0].Time.Equal(time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("date written with a space: %v", spaced.Transactions[0].Time)
+	}
 	// Documents fetched before the server-time flag carry no zone: read as UTC.
 	old := norm(t, "trades", body, nil)
 	if !old.Transactions[0].Time.Equal(time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)) {

@@ -197,7 +197,10 @@ func trades(account string, zone *time.Location, body map[string]any) (model.Rec
 	for _, t := range list(object(body["trades"])["trade"]) {
 		id := source.Text(t["id"])
 		what := "trade " + id
-		when, err := time.ParseInLocation("2006-01-02T15:04:05", strings.SplitN(source.Text(t["date"]), ".", 2)[0], zone)
+		// "2024-07-15T13:36:57.513", or with a space when the times are
+		// asked for in the trading system's zone.
+		text := strings.Replace(strings.SplitN(source.Text(t["date"]), ".", 2)[0], " ", "T", 1)
+		when, err := time.ParseInLocation("2006-01-02T15:04:05", text, zone)
 		if err != nil {
 			return recs, fmt.Errorf("%s: date %q is not a time", what, source.Text(t["date"]))
 		}
