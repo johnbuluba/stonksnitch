@@ -1,0 +1,141 @@
+package ibkr
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/johnbuluba/stonksnitch/internal/model"
+	"github.com/johnbuluba/stonksnitch/internal/source"
+)
+
+// An invented statement in the shape IBKR really sends.
+const fullStatement = `<FlexQueryResponse queryName="q" type="AF"><FlexStatements count="1">
+<FlexStatement accountId="U0000000" fromDate="20261201" toDate="20261216" whenGenerated="20261217;055911">
+<EquitySummaryInBase>
+<EquitySummaryByReportDateInBase accountId="U0000000" currency="EUR" reportDate="20261215" cash="20" stock="1000" total="1020"/>
+<EquitySummaryByReportDateInBase accountId="U0000000" currency="EUR" reportDate="20261216" cash="30" stock="1110" total="1140"/>
+</EquitySummaryInBase>
+<CashReport>
+<CashReportCurrency accountId="U0000000" currency="BASE_SUMMARY" endingCash="30"/>
+<CashReportCurrency accountId="U0000000" currency="EUR" endingCash="12"/>
+<CashReportCurrency accountId="U0000000" currency="USD" endingCash="20"/>
+<CashReportCurrency accountId="U0000000" currency="CHF" endingCash="0"/>
+</CashReport>
+<OpenPositions>
+<OpenPosition accountId="U0000000" currency="USD" fxRateToBase="0.9" assetCategory="STK" subCategory="COMMON" symbol="ACME" description="ACME CORP" conid="111" isin="US0000000001" reportDate="20261216" position="10" markPrice="100" positionValue="1000" costBasisMoney="800" fifoPnlUnrealized="200" side="Long" levelOfDetail="SUMMARY"/>
+<OpenPosition accountId="U0000000" currency="EUR" fxRateToBase="1" assetCategory="STK" subCategory="ETF" symbol="WRLD" description="WORLD ETF" conid="222" isin="IE0000000002" reportDate="20261216" position="3" markPrice="70" positionValue="210" costBasisMoney="200" fifoPnlUnrealized="10" side="Long" levelOfDetail="SUMMARY"/>
+</OpenPositions>
+<Trades>
+<Trade accountId="U0000000" currency="USD" assetCategory="STK" symbol="ACME" description="ACME CORP" isin="US0000000001" tradeID="9001" transactionID="5001" dateTime="20261210;093000" quantity="10" tradePrice="80" proceeds="-800" ibCommission="-1.5" ibCommissionCurrency="USD" netCash="-801.5" buySell="BUY" levelOfDetail="EXECUTION"/>
+<Trade accountId="U0000000" currency="USD" assetCategory="CASH" symbol="EUR.USD" description="EUR.USD" isin="" tradeID="9002" transactionID="5002" dateTime="20261209;170000" quantity="500" tradePrice="1.1" proceeds="-550" ibCommission="-2" ibCommissionCurrency="EUR" netCash="0" buySell="BUY" levelOfDetail="EXECUTION"/>
+<Trade accountId="U0000000" currency="USD" assetCategory="STK" symbol="ACME" tradeID="9001" transactionID="" dateTime="20261210;093000" quantity="10" buySell="BUY" levelOfDetail="ORDER"/>
+</Trades>
+<CashTransactions>
+<CashTransaction accountId="U0000000" currency="USD" symbol="ACME" isin="US0000000001" description="ACME CASH DIVIDEND" dateTime="20261211;202000" amount="5" type="Dividends" transactionID="6001"/>
+<CashTransaction accountId="U0000000" currency="USD" symbol="ACME" isin="US0000000001" description="ACME TAX" dateTime="20261211;202000" amount="-0.75" type="Withholding Tax" transactionID="6002"/>
+<CashTransaction accountId="U0000000" currency="EUR" description="DEPOSIT" dateTime="20261201" amount="1000" type="Deposits/Withdrawals" transactionID="6003"/>
+<CashTransaction accountId="U0000000" currency="EUR" description="OUT" dateTime="20261202" amount="-100" type="Deposits/Withdrawals" transactionID="6004"/>
+<CashTransaction accountId="U0000000" currency="EUR" description="NEW THING" dateTime="20261203" amount="-1" type="Something New" transactionID="6005"/>
+</CashTransactions>
+<CorporateActions/><Transfers/>
+</FlexStatement></FlexStatements></FlexQueryResponse>`
+
+func normaliseText(t *testing.T, xml string) model.Records {
+	t.Helper()
+	recs, err := ibkr{}.Normalise(source.Stored{ID: 1, Connection: "ibkr", Endpoint: "flex", Content: []byte(xml)}, source.Env{})
+	if err != nil {
+		t.Fatalf("Normalise: %v", err)
+	}
+	return recs
+}
+
+func TestNormalisePositionsCashAndTotals(t *testing.T) {
+	recs := normaliseText(t, fullStatement)
+	day := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	if len(recs.Snapshots) != 1 || recs.Snapshots[0].Account != "U0000000" || !recs.Snapshots[0].Date.Equal(day) {
+		t.Fatalf("snapshots %+v", recs.Snapshots)
+	}
+	if len(recs.Positions) != 2 {
+		t.Fatalf("%d positions", len(recs.Positions))
+	}
+	p := recs.Positions[0]
+	if p.Symbol != "ACME" || p.ISIN != "US0000000001" || p.AssetClass != model.Stock || p.Currency != "USD" ||
+		p.Quantity.String() != "10" || p.Price.String() != "100" || p.Equity.String() != "1000" || p.Exposure.String() != "1000" ||
+		p.Cost.Decimal.String() != "800" || p.UnrealisedPnL.Decimal.String() != "200" || p.Side != "long" || p.Leverage != 1 {
+		t.Errorf("position %+v", p)
+	}
+	if recs.Positions[1].AssetClass != model.ETF {
+		t.Errorf("ETF asset class %q", recs.Positions[1].AssetClass)
+	}
+	// Cash per real currency, zero balances and the base summary left out.
+	if len(recs.Cash) != 2 || recs.Cash[0].Currency != "EUR" || recs.Cash[0].Amount.String() != "12" || recs.Cash[1].Currency != "USD" {
+		t.Errorf("cash %+v", recs.Cash)
+	}
+	// One total per day of the equity summary; the snapshot day also has
+	// what was read: 1000*0.9 + 210*1 + 30 = 1140, equal to IBKR's figure.
+	if len(recs.Totals) != 2 {
+		t.Fatalf("%d totals", len(recs.Totals))
+	}
+	hist, snap := recs.Totals[0], recs.Totals[1]
+	if hist.Source != model.FromHistory || hist.Broker.Decimal.String() != "1020" || hist.Computed.Valid || hist.Currency != "EUR" {
+		t.Errorf("history total %+v", hist)
+	}
+	if snap.Source != model.FromSnapshot || snap.Broker.Decimal.String() != "1140" || !snap.Computed.Valid || !snap.Computed.Decimal.Equal(snap.Broker.Decimal) {
+		t.Errorf("snapshot total %+v (computed %s)", snap, snap.Computed.Decimal)
+	}
+}
+
+func TestNormaliseTransactions(t *testing.T) {
+	recs := normaliseText(t, fullStatement)
+	byID := map[string]model.Transaction{}
+	for _, x := range recs.Transactions {
+		byID[x.ExternalID] = x
+	}
+	if len(recs.Transactions) != 7 {
+		t.Fatalf("%d transactions, want 7 (the ORDER-level row is not one)", len(recs.Transactions))
+	}
+	buy := byID["5001"]
+	// 09:30 in New York in December is 14:30 UTC.
+	if buy.Type != model.Buy || !buy.Time.Equal(time.Date(2026, 12, 10, 14, 30, 0, 0, time.UTC)) || buy.Quantity.Decimal.String() != "10" ||
+		buy.Price.Decimal.String() != "80" || buy.Amount.Decimal.String() != "-800" || buy.Fee.Decimal.String() != "1.5" || buy.FeeCurrency != "USD" || buy.AssetClass != model.Stock {
+		t.Errorf("buy %+v", buy)
+	}
+	if fx := byID["5002"]; fx.Type != model.FX || fx.AssetClass != model.Currency || fx.Symbol != "EUR.USD" {
+		t.Errorf("fx %+v", fx)
+	}
+	want := map[string]string{"6001": model.Dividend, "6002": model.WHT, "6003": model.Deposit, "6004": model.Withdrawal, "6005": model.Other}
+	for id, typ := range want {
+		if byID[id].Type != typ {
+			t.Errorf("%s: type %q, want %q", id, byID[id].Type, typ)
+		}
+	}
+	if byID["6005"].BrokerType != "Something New" || recs.Unknown != 1 {
+		t.Errorf("unknown row: %+v, Unknown=%d", byID["6005"], recs.Unknown)
+	}
+	if !byID["6003"].Time.Equal(time.Date(2026, 12, 1, 5, 0, 0, 0, time.UTC)) {
+		t.Errorf("date-only time %v", byID["6003"].Time)
+	}
+}
+
+func TestNormaliseStatementWithoutPositionSections(t *testing.T) {
+	recs := normaliseText(t, `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U0000000" fromDate="20261201" toDate="20261216"><Trades/></FlexStatement></FlexStatements></FlexQueryResponse>`)
+	if len(recs.Snapshots) != 0 || recs.EmptySnapshot {
+		t.Errorf("a statement without position or cash sections made a snapshot: %+v", recs)
+	}
+}
+
+func TestNormaliseEmptyAccount(t *testing.T) {
+	recs := normaliseText(t, `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U0000000" fromDate="20261201" toDate="20261216"><OpenPositions/><CashReport><CashReportCurrency currency="BASE_SUMMARY" endingCash="0"/></CashReport></FlexStatement></FlexStatements></FlexQueryResponse>`)
+	if len(recs.Snapshots) != 1 || !recs.EmptySnapshot {
+		t.Errorf("empty account: %+v", recs)
+	}
+}
+
+func TestNormaliseBadNumber(t *testing.T) {
+	bad := strings.Replace(fullStatement, `positionValue="1000"`, `positionValue="a lot"`, 1)
+	_, err := ibkr{}.Normalise(source.Stored{Content: []byte(bad)}, source.Env{})
+	if err == nil || !strings.Contains(err.Error(), "positionValue") || !strings.Contains(err.Error(), "ACME") {
+		t.Errorf("err = %v", err)
+	}
+}

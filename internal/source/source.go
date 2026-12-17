@@ -3,13 +3,20 @@
 package source
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/johnbuluba/stonksnitch/internal/model"
 )
 
 // Field describes one setting or secret a source takes.
@@ -227,4 +234,80 @@ func currentObserver() Observer {
 	observerMu.RLock()
 	defer observerMu.RUnlock()
 	return observer
+}
+
+// Stored is a raw document as it comes back from the store.
+type Stored struct {
+	ID         int64
+	Connection string
+	Endpoint   string
+	Content    []byte
+	Meta       map[string]string
+	FetchedAt  time.Time
+}
+
+// Env is what a normaliser may ask about beyond the document itself.
+type Env struct {
+	// Instrument looks up what the broker said about an instrument id.
+	Instrument func(id string) (model.Instrument, bool)
+}
+
+// Normaliser is implemented by a source that can turn its raw documents
+// into records. It must be a pure function of the document and Env, so
+// that replaying the stored documents gives the same records again.
+type Normaliser interface {
+	Normalise(doc Stored, env Env) (model.Records, error)
+}
+
+// Dec parses an amount exactly as the broker wrote it. Empty text is zero.
+func Dec(text string) (decimal.Decimal, error) {
+	if text == "" {
+		return decimal.Zero, nil
+	}
+	return decimal.NewFromString(text)
+}
+
+// NullDec is Dec for a value that may be absent.
+func NullDec(text string) (decimal.NullDecimal, error) {
+	if text == "" {
+		return decimal.NullDecimal{}, nil
+	}
+	d, err := decimal.NewFromString(text)
+	if err != nil {
+		return decimal.NullDecimal{}, err
+	}
+	return decimal.NewNullDecimal(d), nil
+}
+
+// DecodeJSON decodes a document keeping every number exactly as written.
+func DecodeJSON(content []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(content))
+	dec.UseNumber()
+	return dec.Decode(into)
+}
+
+// Text returns a JSON value that is a string or a number as text, and ""
+// for anything else. Brokers send the same field both ways.
+func Text(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case json.Number:
+		return x.String()
+	}
+	return ""
+}
+
+// Lookup finds a key in a JSON object ignoring case: brokers spell the
+// same field positionID and positionId.
+func Lookup(obj map[string]any, name string) any {
+	if v, ok := obj[name]; ok {
+		return v
+	}
+	for k, v := range obj {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return nil
 }

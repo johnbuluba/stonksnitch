@@ -237,7 +237,10 @@ func (s *session) trades(ctx context.Context, from string) error {
 	documents, added := 0, 0
 	var after int64
 	for page := 0; page < maxPages; page++ {
-		request := map[string]any{"sort": 0}
+		// Times in the trading system's own zone: without the flag they
+		// are converted to "the client's zone", which the answer does
+		// not name.
+		request := map[string]any{"sort": 0, "isServerTime": true}
 		if from != "" {
 			request["beginDate"] = from
 		}
@@ -268,7 +271,7 @@ func (s *session) trades(ctx context.Context, from string) error {
 		if parsed.trades() == 0 || (page > 0 && next <= after) {
 			break
 		}
-		isNew, err := s.add(ctx, "trades", body, map[string]string{"after_trade_id": strconv.FormatInt(after, 10)}, nil, nil)
+		isNew, err := s.add(ctx, "trades", body, map[string]string{"after_trade_id": strconv.FormatInt(after, 10), metaServerTime: "1"}, nil, nil)
 		if err != nil {
 			return err
 		}
