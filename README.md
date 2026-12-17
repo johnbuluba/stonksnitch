@@ -37,8 +37,6 @@ You need PostgreSQL 16 or newer and a config file (see
 [`examples/config.yaml`](examples/config.yaml)).
 
 ```sh
-docker build -t stonksnitch .
-
 docker run -d --name stonksnitch -p 8080:8080 \
   -v "$PWD/config.yaml:/config/config.yaml:ro" \
   -e STONKSNITCH_CONFIG=/config/config.yaml \
@@ -46,11 +44,31 @@ docker run -d --name stonksnitch -p 8080:8080 \
   -e STONKSNITCH_API__READ_TOKEN='choose-a-long-random-string' \
   -e STONKSNITCH_API__ADMIN_TOKEN='choose-another-one' \
   -e IBKR_FLEX_TOKEN='...' \
-  stonksnitch
+  ghcr.io/johnbuluba/stonksnitch:latest
 ```
 
 Open <http://localhost:8080/> for the status page. The service creates its
 tables at start. It runs as a non-root user and needs no writable disk.
+
+### Kubernetes
+
+A Helm chart is published next to the image:
+
+```sh
+kubectl create secret generic stonksnitch \
+  --from-literal=STONKSNITCH_DATABASE__URL='postgres://user:password@host:5432/stonksnitch' \
+  --from-literal=STONKSNITCH_API__READ_TOKEN='choose-a-long-random-string' \
+  --from-literal=STONKSNITCH_API__ADMIN_TOKEN='choose-another-one' \
+  --from-literal=IBKR_FLEX_TOKEN='...'
+
+helm install stonksnitch oci://ghcr.io/johnbuluba/charts/stonksnitch \
+  --set existingSecret=stonksnitch -f values.yaml
+```
+
+`values.yaml` carries the same `config` as the config file; see
+[`charts/stonksnitch/values.yaml`](charts/stonksnitch/values.yaml). Set
+`serviceMonitor.enabled` and `prometheusRule.enabled` when you run the
+Prometheus Operator.
 
 Commands:
 
@@ -199,9 +217,10 @@ kinds and classes, never account data):
 | `http_requests_total{route,status}` | requests to stonksnitch itself |
 | `build_info{version}` | always 1 |
 
-[`examples/prometheus-rules.yaml`](examples/prometheus-rules.yaml) has six
-alerts built on them: key problem, key expiring, sync failing, sync stale,
-scheduler stuck, service down.
+[`charts/stonksnitch/files/alert-rules.yaml`](charts/stonksnitch/files/alert-rules.yaml)
+has six alerts built on them: key problem, key expiring, sync failing, sync
+stale, scheduler stuck, service down. The chart installs them with
+`prometheusRule.enabled`; without the chart, load the file with `rule_files:`.
 
 ## Logging
 
@@ -238,6 +257,24 @@ itself. `internal/engine` runs and schedules syncs, `internal/store` is
 PostgreSQL (Bun over raw SQL, migrations in `internal/store/migrations`),
 `internal/server` is HTTP. A new broker is one package plus a blank import
 in `cmd/stonksnitch/commands.go`.
+
+## Versions and releases
+
+Versions follow [Semantic Versioning](https://semver.org). The image, the
+chart and the chart's `appVersion` always carry the same version.
+
+| You get | Where |
+|---|---|
+| a release `X.Y.Z` | `ghcr.io/johnbuluba/stonksnitch:X.Y.Z`, `:X.Y`, `:latest`; chart `oci://ghcr.io/johnbuluba/charts/stonksnitch` version `X.Y.Z` |
+| the tip of `main` | `ghcr.io/johnbuluba/stonksnitch:edge` and `:sha-<commit>` |
+
+The next version is decided from the commit messages on `main`
+([Conventional Commits](https://www.conventionalcommits.org)): `fix:` is a
+patch, `feat:` a minor, and a breaking change (`feat!:` or a
+`BREAKING CHANGE:` footer) a major, or a minor while the project is below
+1.0. release-please keeps a pull request open with the next version and the
+changelog; merging it tags the release and publishes the image and the
+chart. Below 1.0, a minor version may change the API or the configuration.
 
 ## License
 

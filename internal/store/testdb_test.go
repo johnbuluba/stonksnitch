@@ -12,7 +12,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"github.com/buluba89/stonksnitch/internal/config"
+	"github.com/johnbuluba/stonksnitch/internal/config"
 )
 
 // testConfig returns a database configuration pointing at a fresh schema,

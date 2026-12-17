@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/buluba89/stonksnitch/internal/source"
-	"github.com/buluba89/stonksnitch/internal/source/sourcetest"
+	"github.com/johnbuluba/stonksnitch/internal/source"
+	"github.com/johnbuluba/stonksnitch/internal/source/sourcetest"
 )
 
 const (

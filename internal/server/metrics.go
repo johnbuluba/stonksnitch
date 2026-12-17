@@ -6,7 +6,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/buluba89/stonksnitch/internal/engine"
+	"github.com/johnbuluba/stonksnitch/internal/engine"
 )
 
 // Metrics holds stonksnitch's Prometheus metrics. It receives the engine's

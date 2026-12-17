@@ -10,7 +10,7 @@ import (
 
 	"github.com/uptrace/bun"
 
-	"github.com/buluba89/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/logging"
 )
 
 // queryLog logs every statement through the context's logger: debug

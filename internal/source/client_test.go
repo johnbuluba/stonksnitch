@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/buluba89/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/logging"
 )
 
 var ctx = context.Background()

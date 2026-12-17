@@ -15,8 +15,8 @@ import (
 	"time"
 	_ "time/tzdata" // statement dates are New York's; the image has no zone files
 
-	"github.com/buluba89/stonksnitch/internal/logging"
-	"github.com/buluba89/stonksnitch/internal/source"
+	"github.com/johnbuluba/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/source"
 )
 
 const (

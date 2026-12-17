@@ -22,9 +22,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/buluba89/stonksnitch/internal/engine"
-	"github.com/buluba89/stonksnitch/internal/logging"
-	"github.com/buluba89/stonksnitch/internal/store"
+	"github.com/johnbuluba/stonksnitch/internal/engine"
+	"github.com/johnbuluba/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/store"
 )
 
 // Engine is what the server needs of the sync engine.

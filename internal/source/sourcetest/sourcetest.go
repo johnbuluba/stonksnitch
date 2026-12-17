@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/buluba89/stonksnitch/internal/source"
+	"github.com/johnbuluba/stonksnitch/internal/source"
 )
 
 // Store is a source.RawStore that records what it is given.

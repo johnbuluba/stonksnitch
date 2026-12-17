@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/buluba89/stonksnitch/internal/source"
+	"github.com/johnbuluba/stonksnitch/internal/source"
 )
 
 // runSchedulerOnce starts the scheduler, lets it make its first pass and

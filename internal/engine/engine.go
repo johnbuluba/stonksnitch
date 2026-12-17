@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/buluba89/stonksnitch/internal/config"
-	"github.com/buluba89/stonksnitch/internal/logging"
-	"github.com/buluba89/stonksnitch/internal/source"
-	"github.com/buluba89/stonksnitch/internal/store"
+	"github.com/johnbuluba/stonksnitch/internal/config"
+	"github.com/johnbuluba/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/source"
+	"github.com/johnbuluba/stonksnitch/internal/store"
 )
 
 // DB is the storage the engine needs; *store.Store implements it.

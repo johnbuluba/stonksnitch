@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/buluba89/stonksnitch/internal/config"
+	"github.com/johnbuluba/stonksnitch/internal/config"
 )
 
 func TestJSONAndTextFormats(t *testing.T) {

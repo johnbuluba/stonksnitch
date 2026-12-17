@@ -10,8 +10,8 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/buluba89/stonksnitch/internal/config"
-	"github.com/buluba89/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/config"
+	"github.com/johnbuluba/stonksnitch/internal/logging"
 )
 
 // version is set at build time with -ldflags "-X main.version=…".

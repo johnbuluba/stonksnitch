@@ -1,4 +1,4 @@
-module github.com/buluba89/stonksnitch
+module github.com/johnbuluba/stonksnitch
 
 go 1.26.0
 

@@ -13,15 +13,15 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/spf13/cobra"
 
-	"github.com/buluba89/stonksnitch/internal/config"
-	"github.com/buluba89/stonksnitch/internal/engine"
-	"github.com/buluba89/stonksnitch/internal/logging"
-	"github.com/buluba89/stonksnitch/internal/server"
-	"github.com/buluba89/stonksnitch/internal/source"
-	_ "github.com/buluba89/stonksnitch/internal/source/etoro"
-	_ "github.com/buluba89/stonksnitch/internal/source/freedom24"
-	_ "github.com/buluba89/stonksnitch/internal/source/ibkr"
-	"github.com/buluba89/stonksnitch/internal/store"
+	"github.com/johnbuluba/stonksnitch/internal/config"
+	"github.com/johnbuluba/stonksnitch/internal/engine"
+	"github.com/johnbuluba/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/server"
+	"github.com/johnbuluba/stonksnitch/internal/source"
+	_ "github.com/johnbuluba/stonksnitch/internal/source/etoro"
+	_ "github.com/johnbuluba/stonksnitch/internal/source/freedom24"
+	_ "github.com/johnbuluba/stonksnitch/internal/source/ibkr"
+	"github.com/johnbuluba/stonksnitch/internal/store"
 )
 
 // addCommands registers the commands that need more than the configuration.

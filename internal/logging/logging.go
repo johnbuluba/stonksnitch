@@ -8,7 +8,7 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/buluba89/stonksnitch/internal/config"
+	"github.com/johnbuluba/stonksnitch/internal/config"
 )
 
 // New returns a logger writing to w in the configured format and level,

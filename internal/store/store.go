@@ -13,8 +13,8 @@ import (
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 
-	"github.com/buluba89/stonksnitch/internal/config"
-	"github.com/buluba89/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/config"
+	"github.com/johnbuluba/stonksnitch/internal/logging"
 )
 
 // Store is the database handle.
