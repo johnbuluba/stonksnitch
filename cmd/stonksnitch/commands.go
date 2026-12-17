@@ -22,8 +22,8 @@ import (
 	"github.com/johnbuluba/stonksnitch/internal/source"
 	_ "github.com/johnbuluba/stonksnitch/internal/source/etoro"
 	_ "github.com/johnbuluba/stonksnitch/internal/source/freedom24"
-	_ "github.com/johnbuluba/stonksnitch/internal/source/trading212"
 	_ "github.com/johnbuluba/stonksnitch/internal/source/ibkr"
+	_ "github.com/johnbuluba/stonksnitch/internal/source/trading212"
 	"github.com/johnbuluba/stonksnitch/internal/store"
 )
 
