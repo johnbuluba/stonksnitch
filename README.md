@@ -107,6 +107,14 @@ decided from [Conventional Commits](https://www.conventionalcommits.org) by
 release-please. Below 1.0, a minor version may change the API or the
 configuration.
 
+## Contributing
+
+Pull requests are welcome, most of all for **new brokers**. A broker is one
+self-contained package that can only read, and
+[adding one](https://johnbuluba.github.io/stonksnitch/reference/architecture/#adding-a-broker)
+needs no change to the rest. See [CONTRIBUTING.md](CONTRIBUTING.md); coding
+agents start at [AGENTS.md](AGENTS.md).
+
 ## Security
 
 Report a security problem privately: [SECURITY.md](SECURITY.md).

@@ -1,7 +1,9 @@
 # Contributing
 
-Issues and pull requests are welcome, most of all support for another
-broker and corrections to how an existing one is read.
+Issues and pull requests are welcome, most of all support for **another
+broker** and corrections to how an existing one is read. A broker is one
+self-contained package; [AGENTS.md](AGENTS.md) lists the steps, and
+`internal/source/trading212` is the smallest complete example.
 
 ## Never share real account data
 

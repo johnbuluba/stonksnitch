@@ -35,7 +35,8 @@ others, so you can connect them one at a time.
 
 ## Is your broker missing?
 
-A broker is one self-contained package in the code. See
+Pull requests for new brokers are very welcome. A broker is one self-contained
+package in the code that can only read. See
 [Architecture](/stonksnitch/reference/architecture/#adding-a-broker) for what it
-takes, and open an issue on
-[GitHub](https://github.com/johnbuluba/stonksnitch/issues) to discuss it.
+takes, or open an issue on
+[GitHub](https://github.com/johnbuluba/stonksnitch/issues) to discuss it first.
