@@ -36,7 +36,7 @@ jobs:
       version: ${{ steps.rp.outputs.version }}
     steps:
       - id: rp
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
@@ -49,16 +49,22 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}
+      # Signing writes the repository's name into a public log, and GitHub
+      # offers attestations only to public repositories: both are done once
+      # the repository is public, and skipped while it is private.
+      PUBLIC: ${{ !github.event.repository.private }}
     permissions:
       contents: read
       packages: write
+      id-token: write # keyless signing: the workflow's own identity, no stored key
+      attestations: write
     steps:
       - name: Resolve version
         id: v
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid tag: $TAG"; exit 1; }
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
       - name: Chart version must match the tag
@@ -69,14 +75,14 @@ jobs:
           app=$(yq '.appVersion' charts/stonksnitch/Chart.yaml)
           [[ "$chart" == "$VERSION" && "$app" == "$VERSION" ]] || {
             echo "Chart.yaml has version $chart / appVersion $app, the tag is $VERSION"; exit 1; }
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.IMAGE }}
           tags: |
@@ -84,7 +90,8 @@ jobs:
             type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
             type=semver,pattern={{major}},value=${{ env.TAG }},enable=${{ !startsWith(steps.v.outputs.version, '0.') }}
             type=raw,value=latest
-      - uses: docker/build-push-action@v7
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -93,20 +100,43 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ steps.v.outputs.version }}
-      # While the repository is private there is no signing or provenance:
-      # keyless cosign writes the repository's name into a public log, and
-      # GitHub attestations are not offered for private personal repositories.
-      # Add both when the project goes public.
+          # The layers the build of main already made (ci.yml writes them).
+          cache-from: type=gha
+          sbom: true
+          provenance: mode=max
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: env.PUBLIC == 'true'
+      - name: Sign the image
+        if: env.PUBLIC == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+      - name: Attest where the image was built
+        if: env.PUBLIC == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
 
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
           # renovate: datasource=github-releases depName=helm/helm
           version: v4.3.3
       - name: Package and push chart
+        id: chart
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           set -euo pipefail
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
           helm package charts/stonksnitch -d /tmp/chart
-          helm push "/tmp/chart/stonksnitch-${VERSION}.tgz" "$CHART_REPO"
+          helm push "/tmp/chart/stonksnitch-${VERSION}.tgz" "$CHART_REPO" 2>&1 | tee /tmp/push.log
+          digest=$(awk '/^Digest:/ {print $2}' /tmp/push.log)
+          [[ "$digest" == sha256:* ]] || { echo "helm did not say the chart's digest"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign the chart
+        if: env.PUBLIC == 'true'
+        env:
+          DIGEST: ${{ steps.chart.outputs.digest }}
+        run: cosign sign --yes "${CHART_REPO#oci://}/stonksnitch@${DIGEST}"

@@ -1,5 +1,9 @@
 # stonksnitch
 
+[![ci](https://github.com/johnbuluba/stonksnitch/actions/workflows/ci.yml/badge.svg)](https://github.com/johnbuluba/stonksnitch/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/johnbuluba/stonksnitch)](https://github.com/johnbuluba/stonksnitch/releases)
+[![licence](https://img.shields.io/github/license/johnbuluba/stonksnitch)](LICENSE)
+
 It tells on all your brokers.
 
 A read-only, self-hosted gateway to your broker accounts. Brokers plug in on
@@ -92,10 +96,6 @@ docker run -d --name stonksnitch -p 8080:8080 \
   -e IBKR_FLEX_TOKEN='...' \
   ghcr.io/johnbuluba/stonksnitch:latest
 ```
-
-While the repository is private, so are the image and the chart: log in to
-`ghcr.io` with a token that may read packages, and give Kubernetes an image
-pull secret.
 
 Open <http://localhost:8080/> for the status page. The service creates its
 tables at start. It runs as a non-root user and needs no writable disk.
@@ -436,6 +436,40 @@ patch, `feat:` a minor, and a breaking change (`feat!:` or a
 1.0. release-please keeps a pull request open with the next version and the
 changelog; merging it tags the release and publishes the image and the
 chart. Below 1.0, a minor version may change the API or the configuration.
+
+### Checking a release
+
+Since the repository is public, every released image and chart is signed by
+the release workflow itself ([cosign](https://docs.sigstore.dev), keyless:
+there is no key to steal), and the image carries a build provenance
+attestation and an SBOM.
+
+```sh
+cosign verify ghcr.io/johnbuluba/stonksnitch:X.Y.Z \
+  --certificate-identity-regexp '^https://github.com/johnbuluba/stonksnitch/\.github/workflows/release\.yml@refs/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+gh attestation verify oci://ghcr.io/johnbuluba/stonksnitch:X.Y.Z --repo johnbuluba/stonksnitch
+```
+
+The chart is verified the same way under
+`ghcr.io/johnbuluba/charts/stonksnitch:X.Y.Z`; Flux does it with
+`verify.provider: cosign` on the `OCIRepository`. Releases up to 0.8.0 were
+made while the repository was private and are not signed.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report a security problem privately:
+[SECURITY.md](SECURITY.md).
+
+## Disclaimer
+
+stonksnitch is not affiliated with, endorsed by or supported by Interactive
+Brokers, Freedom24, eToro or any other broker; their names are used only to
+say what it connects to. It shows what the brokers report and can be wrong:
+it is not financial, investment or tax advice, and no substitute for your
+brokers' own statements. You use your own keys, under your brokers' terms,
+at your own risk.
 
 ## License
 

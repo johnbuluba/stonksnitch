@@ -1,0 +1,33 @@
+name: Something is wrong
+description: A wrong figure, a failed sync, a crash
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste real account data, keys or tokens.** Change account numbers, names and amounts before you share a broker answer or a log line.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`stonksnitch version`, or the image tag"
+    validations:
+      required: true
+  - type: dropdown
+    id: broker
+    attributes:
+      label: Broker
+      options: [Interactive Brokers, Freedom24, eToro, none in particular]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines or the connection's state (secrets and account data removed)
+      render: text
