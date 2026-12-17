@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/johnbuluba/stonksnitch/compare/v0.11.0...v0.12.0) (2026-12-17)
+
+
+### Features
+
+* describe the API in OpenAPI and generate the server from it ([8e90f26](https://github.com/johnbuluba/stonksnitch/commit/8e90f2662298d429ae8a59cf5ee7bdd09317fd8c))
+
+
+### Bug Fixes
+
+* correct the API description and check it in CI ([3042c71](https://github.com/johnbuluba/stonksnitch/commit/3042c714c5faff90bc91200741a66bedce906fce))
+
 ## [0.11.0](https://github.com/johnbuluba/stonksnitch/compare/v0.10.0...v0.11.0) (2026-12-17)
 
 
