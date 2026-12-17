@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/johnbuluba/stonksnitch/compare/v0.3.1...v0.4.0) (2026-12-17)
+
+
+### Features
+
+* holdings merged across brokers, allocation, and value changes ([8da981f](https://github.com/johnbuluba/stonksnitch/commit/8da981f3a037f3fc07eed15986e5acdf8e07865d))
+
 ## [0.3.1](https://github.com/johnbuluba/stonksnitch/compare/v0.3.0...v0.3.1) (2026-12-17)
 
 
