@@ -26,6 +26,11 @@ config:
       secrets:
         api_key: ETORO_API_KEY
         user_key: ETORO_USER_KEY
+    - name: trading212
+      kind: trading212
+      secrets:
+        api_key: TRADING212_API_KEY
+        api_secret: TRADING212_API_SECRET
   instruments:
     - connection: etoro
       ticker: WRLD

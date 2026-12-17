@@ -23,7 +23,7 @@ connections:
 | Field | Meaning |
 |---|---|
 | `name` | Your own name for the connection. It appears on the status page, in the API, in the logs and in the metrics. Lower-case letters, digits and dashes, at most 63 characters. |
-| `kind` | The broker: `ibkr`, `freedom24` or `etoro`. |
+| `kind` | The broker: `ibkr`, `freedom24`, `etoro` or `trading212`. |
 | `interval` | How often to sync. The default is `6h`, the minimum `15m`. Brokers update their figures a few times a day at most, so a short interval gains little. |
 | `settings` | Settings that are not secret. Which ones exist depends on the broker. |
 | `secrets` | The keys the broker needs. On the left is the key's name, which is fixed per broker; on the right the **name of the environment variable** that holds the key, which you choose. |
@@ -42,6 +42,7 @@ uploaded again. What is stored under the old name is kept but no longer shown.
 | [Interactive Brokers](/stonksnitch/brokers/interactive-brokers/) | `ibkr` | `query_id` (required), `opened_on` (optional) | `token` |
 | [Freedom24](/stonksnitch/brokers/freedom24/) | `freedom24` | none | `public_key`, `private_key` |
 | [eToro](/stonksnitch/brokers/etoro/) | `etoro` | none | `api_key`, `user_key` |
+| [Trading 212](/stonksnitch/brokers/trading212/) | `trading212` | `base_url` (optional) | `api_key`, `api_secret` |
 
 Write setting values in quotes (`"123456"`, `"2027-12-01"`), so that YAML reads them
 as text.

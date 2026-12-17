@@ -1,0 +1,108 @@
+---
+title: Trading 212
+description: Connect a Trading 212 Invest or Stocks ISA account through its public API.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+stonksnitch reads Trading 212 through its public API with an **API key** and the
+**secret** shown beside it. The API covers **Invest** and **Stocks ISA** accounts;
+CFD accounts are not available through it.
+
+<Aside type="caution" title="New, and not yet checked against a live account">
+This broker was written from Trading 212's published API description, which Trading
+212 itself calls beta and which leaves some things unsaid (the sign of amounts, the
+order of history lists, whether a total includes cash). stonksnitch does not guess:
+where a field it needs is missing the sync stops with an error instead of showing a
+wrong figure. If that happens to you, please open an
+[issue](https://github.com/johnbuluba/stonksnitch/issues) with the error text.
+</Aside>
+
+## Create the key
+
+<Steps>
+
+1. In Trading 212, open the API section of the settings of the account you want to
+   read, and generate a key. Trading 212's own
+   [API documentation](https://docs.trading212.com) describes where to find it.
+
+2. Give the key only the permissions that read. The API names them:
+
+   | Permission (scope) | Needed for |
+   |---|---|
+   | `account` | cash |
+   | `portfolio` | positions |
+   | `history:orders` | trades |
+   | `history:dividends` | dividends |
+   | `history:transactions` | deposits, withdrawals, interest, fees |
+   | `metadata` | optional: tells shares from ETFs |
+
+   Leave every permission that places or cancels orders off.
+
+3. Note the **API key** and the **secret** shown with it.
+
+</Steps>
+
+If you have more than one account (Invest and Stocks ISA), add one connection for
+each key.
+
+## Configure the connection
+
+In `config.yaml`:
+
+```yaml
+connections:
+  - name: trading212
+    kind: trading212
+    secrets:
+      api_key: TRADING212_API_KEY
+      api_secret: TRADING212_API_SECRET
+```
+
+In the environment (your `.env` file or Kubernetes Secret):
+
+```sh
+TRADING212_API_KEY=your-key
+TRADING212_API_SECRET=your-secret
+```
+
+Restart stonksnitch. The first sync starts right away.
+
+## Settings
+
+| Setting | Required | Meaning |
+|---|---|---|
+| `base_url` | no | `"https://demo.trading212.com"` reads a practice account with a key created there. The default is the live address. |
+| `key_expires_on` | no | if you gave the key an expiry date, note it here as `YYYY-MM-DD`; stonksnitch warns 14 days ahead |
+
+| Secret | Meaning |
+|---|---|
+| `api_key` | the API key |
+| `api_secret` | the secret shown beside it. Leave it out for an older key that has no secret. |
+
+## Good to know
+
+- **What is read**: positions and cash, the order history, dividends, and deposits,
+  withdrawals, interest and fees. Only six reading addresses are ever called, and the
+  client refuses everything else before it is sent.
+- **A sync can take a while.** Trading 212 hands out history 50 rows at a time and
+  allows a limited number of requests per minute, so a long history takes minutes. The
+  order history is read in full on every sync, because Trading 212 does not say in
+  which order it lists it; dividends and money movements are read only as far back as
+  needed.
+- **Values are in the account's currency**, as Trading 212 converts them. A London
+  share quoted in pence is therefore shown in your account's currency, and its price is
+  the value divided by the quantity.
+- **Account totals are the sum of what was read**: positions plus cash. Cash is shown
+  in up to three parts: available, inside pies, and reserved for pending orders.
+- **Orders that were never filled are left out.** Splits and other corporate actions
+  are kept as `CORP_ACTION` with Trading 212's own label.
+- **Fees of a trade** are the sum of the charges Trading 212 lists for it in the
+  account's currency. A charge in another currency is not added.
+- **Without the `metadata` permission** everything still works, but the asset class of
+  each holding shows as `OTHER`. Trades of an instrument you no longer hold show as
+  `OTHER` either way: only the instruments held are looked up.
+- **Tickers carry a suffix** such as `_US_EQ`. stonksnitch removes it; each instrument
+  also comes with its ISIN, which is what matches it across brokers.
+
+If the sync fails, see [When a sync fails](/stonksnitch/operations/troubleshooting/).

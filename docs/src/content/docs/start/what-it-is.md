@@ -19,8 +19,9 @@ idea for brokers.
  │ IBKR       │───────▶│ 1. sync on a schedule    │   │ status page      │
  │ Freedom24  │        │ 2. store every answer    │◀──│ API (JSON, CSV)  │
  │ eToro      │        │ 3. turn answers into     │   │ Grafana, metrics │
- └────────────┘        │    positions, cash,      │   └──────────────────┘
-      ECB rates ──────▶│    totals, transactions  │
+ │ Trading 212│        │    positions, cash,      │   └──────────────────┘
+ └────────────┘        │    totals, transactions  │
+      ECB rates ──────▶│ 4. value in one currency │
                        └──────────────────────────┘
 ```
 

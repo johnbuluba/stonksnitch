@@ -73,7 +73,8 @@ fees. A fee is always a positive cost.
 Each broker's own notion of an amount is kept. For Interactive Brokers and Freedom24
 the amount of a trade is the price paid or received **without** the commission (which
 is in `fee`). For eToro the amount of a closing trade is what came back, the result
-included.
+included. For Trading 212 it is the net value Trading 212 reports for the fill, and
+whether that includes the fees is not documented.
 :::
 
 A row whose type is not known is kept as `OTHER` with the broker's own label, and

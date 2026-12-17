@@ -53,6 +53,7 @@ export default defineConfig({
 						{ label: 'Overview', slug: 'brokers' },
 						{ label: 'Interactive Brokers', slug: 'brokers/interactive-brokers' },
 						{ label: 'Freedom24', slug: 'brokers/freedom24' },
+						{ label: 'Trading 212', slug: 'brokers/trading212' },
 						{ label: 'eToro', slug: 'brokers/etoro' },
 					],
 				},

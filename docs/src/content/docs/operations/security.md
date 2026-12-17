@@ -28,6 +28,8 @@ that can only read:
 
 - **Interactive Brokers**: a Flex Web Service token can only download reports.
 - **eToro**: create the key with permission **Read** only.
+- **Trading 212**: tick only the read permissions when you create the key; see
+  [Trading 212](/stonksnitch/brokers/trading212/).
 - **Freedom24** offers no read-only keys. There the restriction is only inside
   stonksnitch; see [Freedom24](/stonksnitch/brokers/freedom24/).
 

@@ -17,7 +17,7 @@ body:
     id: broker
     attributes:
       label: Broker
-      options: [Interactive Brokers, Freedom24, eToro, none in particular]
+      options: [Interactive Brokers, Freedom24, eToro, Trading 212, none in particular]
     validations:
       required: true
   - type: textarea

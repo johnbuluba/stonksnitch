@@ -19,6 +19,7 @@ Prowlarr is for indexers.
 |---|---|---|
 | [Interactive Brokers](https://johnbuluba.github.io/stonksnitch/brokers/interactive-brokers/) | Flex Web Service | trades, cash, positions, corporate actions |
 | [Freedom24](https://johnbuluba.github.io/stonksnitch/brokers/freedom24/) | Tradernet API, signed key pair | positions and cash, trades, cash flows, monthly broker report |
+| [Trading 212](https://johnbuluba.github.io/stonksnitch/brokers/trading212/) | public API (beta) with a read-only key | positions and cash, orders, dividends, deposits and withdrawals |
 | [eToro](https://johnbuluba.github.io/stonksnitch/brokers/etoro/) | public API with a Read key, plus the account statement | portfolio (incl. CFDs and copies), balances, trade history, dividends and fees |
 
 ## What you get
@@ -106,7 +107,7 @@ Report a security problem privately: [SECURITY.md](SECURITY.md).
 ## Disclaimer
 
 stonksnitch is not affiliated with, endorsed by or supported by Interactive
-Brokers, Freedom24, eToro or any other broker; their names are used only to
+Brokers, Freedom24, eToro, Trading 212 or any other broker; their names are used only to
 say what it connects to. It shows what the brokers report and can be wrong:
 it is not financial, investment or tax advice, and no substitute for your
 brokers' own statements. You use your own keys, under your brokers' terms,

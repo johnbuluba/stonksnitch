@@ -40,3 +40,11 @@ connections:
     secrets:
       api_key: ETORO_API_KEY
       user_key: ETORO_USER_KEY
+
+  - name: trading212
+    kind: trading212
+    # settings:
+    #   base_url: "https://demo.trading212.com" # a practice account
+    secrets:
+      api_key: TRADING212_API_KEY
+      api_secret: TRADING212_API_SECRET

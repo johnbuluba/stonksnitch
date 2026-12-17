@@ -9,8 +9,9 @@ description: How stonksnitch is put together, for people who want to read or cha
  │ ibkr       │───────▶│ engine: scheduler, syncs   │   │ status page        │
  │ etoro      │        │   raw_documents (as sent)  │◀──│ read API (JSON/CSV)│
  │ freedom24  │        │ normalise: mappings        │   │ SQL, Prometheus    │
- └────────────┘        │   positions, cash, totals, │   └────────────────────┘
-        ECB rates ────▶│   transactions, fx_rates   │
+ │ trading212 │        │   positions, cash, totals, │   └────────────────────┘
+ └────────────┘        │   transactions, fx_rates   │
+        ECB rates ────▶│                            │
                        └────────────────────────────┘
 ```
 

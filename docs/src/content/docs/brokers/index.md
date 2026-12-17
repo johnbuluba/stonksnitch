@@ -10,17 +10,18 @@ settings. stonksnitch never asks for your password and cannot trade.
 |---|---|---|---|
 | [Interactive Brokers](/stonksnitch/brokers/interactive-brokers/) | `ibkr` | a Flex Query id and a Flex Web Service token | 365 days, or everything with `opened_on` |
 | [Freedom24](/stonksnitch/brokers/freedom24/) | `freedom24` | an API key pair (public and private) | everything the API returns |
+| [Trading 212](/stonksnitch/brokers/trading212/) | `trading212` | an API key and its secret, with read permissions | everything the API returns |
 | [eToro](/stonksnitch/brokers/etoro/) | `etoro` | an API key and a user key with Read permission | one year by API; everything with the account statement |
 
 ## What each broker provides
 
-| | Interactive Brokers | Freedom24 | eToro |
-|---|---|---|---|
-| Positions and cash | yes | yes | yes, including CFDs and copies |
-| The broker's own daily total | yes, a year back | no (the sum of what was read is used) | yes, a year back |
-| Trades | yes | yes | one year by API; all with the statement |
-| Dividends, deposits, withdrawals, fees | yes | yes | only with the statement |
-| ISIN of each instrument | yes | yes | only with the statement |
+| | Interactive Brokers | Freedom24 | eToro | Trading 212 |
+|---|---|---|---|---|
+| Positions and cash | yes | yes | yes, including CFDs and copies | yes |
+| The broker's own daily total | yes, a year back | no (the sum of what was read is used) | yes, a year back | no (the sum of what was read is used) |
+| Trades | yes | yes | one year by API; all with the statement | yes |
+| Dividends, deposits, withdrawals, fees | yes | yes | only with the statement | yes |
+| ISIN of each instrument | yes | yes | only with the statement | yes |
 
 ## The same three steps for every broker
 

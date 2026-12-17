@@ -54,7 +54,7 @@ A list, one entry per login at a broker. Explained in detail under
 | Setting | Default | Meaning |
 |---|---|---|
 | `connections[].name` | — | your name for the connection: lower-case letters, digits and dashes, at most 63 characters, unique. **Required.** |
-| `connections[].kind` | — | the broker: `ibkr`, `freedom24` or `etoro`. **Required.** |
+| `connections[].kind` | — | the broker: `ibkr`, `freedom24`, `etoro` or `trading212`. **Required.** |
 | `connections[].interval` | `6h` | how often to sync; at least `15m` |
 | `connections[].settings` | — | settings of that broker, as text. `key_expires_on` works for every broker; the rest is on each [broker's page](/stonksnitch/brokers/). |
 | `connections[].secrets` | — | maps each key the broker needs to the **name of the environment variable** that holds it |
