@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/johnbuluba/stonksnitch/compare/v0.4.1...v0.5.0) (2026-12-17)
+
+
+### Features
+
+* one instrument model across brokers ([200ba6d](https://github.com/johnbuluba/stonksnitch/commit/200ba6d9fb93129d87b24e79c95caaa17dd79925))
+
+
+### Bug Fixes
+
+* instrument matching after review ([55793b5](https://github.com/johnbuluba/stonksnitch/commit/55793b5d881273dfea2d4f3e1be9ef4bf8964496))
+
 ## [0.4.1](https://github.com/johnbuluba/stonksnitch/compare/v0.4.0...v0.4.1) (2026-12-17)
 
 
