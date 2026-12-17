@@ -98,30 +98,53 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        if: github.event_name == 'push'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+          go-version-file: go.mod
+          # This job keeps its own build cache: the objects of both
+          # platforms as the image needs them, not those of the tests.
+          cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=edge,branch=main
-            type=sha,prefix=sha-
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ko-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            ko-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            ko-${{ runner.os }}-
+      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
+        with:
+          # renovate: datasource=github-releases depName=ko-build/ko
+          version: v0.19.2
       # Pull requests build the image without pushing; main pushes `edge`
       # and `sha-<commit>`. Versioned images come from the release workflow.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      - name: Build the image with ko
+        env:
+          KO_DOCKER_REPO: ${{ env.IMAGE }}
+          VERSION: edge-${{ github.sha }}
+          PUSH: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          # What the image says about itself. ko splits a label at a comma,
+          # so none of these may have one.
+          args=()
+          for label in \
+            "org.opencontainers.image.title=stonksnitch" \
+            "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            "org.opencontainers.image.url=https://github.com/${GITHUB_REPOSITORY}" \
+            "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            "org.opencontainers.image.version=${VERSION}" \
+            "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            "org.opencontainers.image.licenses=MIT"; do
+            args+=(--image-label "$label")
+          done
+          ko build ./cmd/stonksnitch --bare --sbom=spdx --push="$PUSH" \
+            --tags "edge,sha-${GITHUB_SHA::7}" "${args[@]}"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push'
         with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name == 'push' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            VERSION=edge-${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ko-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}

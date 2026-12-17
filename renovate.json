@@ -29,6 +29,17 @@
         "go install (?<depName>[^@\\s]+?)(?:/cmd/[^@\\s]+)?@(?<currentValue>v\\S+)"
       ],
       "datasourceTemplate": "go"
+    },
+    {
+      "description": "The base image ko builds on",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.ko\\.yaml$/"
+      ],
+      "matchStrings": [
+        "defaultBaseImage: (?<depName>[^:@\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"
+      ],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [

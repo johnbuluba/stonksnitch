@@ -94,7 +94,7 @@ docker run -d --name stonksnitch -p 8080:8080 \
   -e STONKSNITCH_API__READ_TOKEN='choose-a-long-random-string' \
   -e STONKSNITCH_API__ADMIN_TOKEN='choose-another-one' \
   -e IBKR_FLEX_TOKEN='...' \
-  ghcr.io/johnbuluba/stonksnitch:latest
+  ghcr.io/johnbuluba/stonksnitch:latest serve
 ```
 
 Open <http://localhost:8080/> for the status page. The service creates its
@@ -405,6 +405,10 @@ export STONKSNITCH_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/po
 go vet ./... && go test -race ./...
 ```
 
+The image is built with [ko](https://ko.build), not a Dockerfile
+([`.ko.yaml`](.ko.yaml)): `VERSION=dev ko build --local ./cmd/stonksnitch`
+makes one in your local Docker.
+
 Without `STONKSNITCH_TEST_DATABASE_URL` the database tests are skipped.
 Tests never call a real broker, and fixtures are invented: do not commit
 real account data.
@@ -442,7 +446,8 @@ chart. Below 1.0, a minor version may change the API or the configuration.
 Since the repository is public, every released image and chart is signed by
 the release workflow itself ([cosign](https://docs.sigstore.dev), keyless:
 there is no key to steal), and the image carries a build provenance
-attestation and an SBOM.
+attestation and an SBOM. The image has the binary as its entrypoint and no
+default command: say `serve` (the chart does).
 
 ```sh
 cosign verify ghcr.io/johnbuluba/stonksnitch:X.Y.Z \
