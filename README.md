@@ -28,7 +28,8 @@ you download and hand over.
   (its size in the market). Totals add up equity, never exposure.
 - **Copies** (eToro): every copied position, marked with the trader it is
   copied from, plus the money the copy holds uninvested.
-- **Cash** per currency.
+- **Cash** in the currency it is held in, per account and added up per
+  currency over all brokers (never only as a euro figure).
 - **Account totals in euro**, with history: the broker's own daily figure
   where it has one (IBKR and eToro go back a year), otherwise the sum of
   what was read.
@@ -293,7 +294,7 @@ stored with the raw answers, which only the admin token can read.
 | `POST /api/v1/sync[?connection=NAME]` | admin | start a sync now (`202`); `409` if it is running or not usable |
 | `GET /api/v1/overview[?date=]` | read | one row per account: positions, cash and total in euro, the broker's own total, the difference |
 | `GET /api/v1/positions[?date=]` | read | every position of each account's latest snapshot (or the latest on or before `date`) |
-| `GET /api/v1/cash[?date=]` | read | cash balances |
+| `GET /api/v1/cash[?date=][&by=currency]` | read | cash balances, each in its own currency; with `by=currency` one row per currency over all brokers |
 | `GET /api/v1/value-history[?from=&to=]` | read | each account's value per day; the last 365 days by default |
 | `GET /api/v1/transactions[?connection=&from=&to=&limit=]` | read | movements, newest first |
 | `GET /api/v1/holdings` | read | what you hold, merged across brokers by instrument (a contract on a share is its own row), with ISIN, market and what the match rests on, largest first, with each holding's share |

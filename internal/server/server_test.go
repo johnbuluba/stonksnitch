@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -114,6 +115,7 @@ type fakeData struct {
 	rebuilding    bool
 	overviewCalls int
 	overview      []store.OverviewRow
+	cash          []store.CashRow
 	stats         map[string]store.NormaliseStat
 	filter        store.TransactionFilter
 	from, to      time.Time
@@ -134,6 +136,9 @@ func (d *fakeData) Positions(context.Context, *time.Time) ([]store.PositionRow, 
 	}, nil
 }
 func (d *fakeData) Cash(context.Context, *time.Time) ([]store.CashRow, error) {
+	if d.cash != nil {
+		return d.cash, nil
+	}
 	return []store.CashRow{}, nil
 }
 func (d *fakeData) ValueHistory(_ context.Context, from, to time.Time) ([]store.ValueRow, error) {
@@ -1077,5 +1082,63 @@ func TestStatementUpload(t *testing.T) {
 	}
 	if rec := post(path, adminToken, "statement"+strings.Repeat("x", maxUpload)); rec.Code != 413 {
 		t.Errorf("a file over the limit: %d", rec.Code)
+	}
+}
+
+// cashRows is cash at three brokers in three currencies; one has no rate.
+func cashRows() []store.CashRow {
+	return []store.CashRow{
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Currency: "USD", Bucket: "available", Amount: "1000.5", AmountEUR: sp("920.46")},
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Currency: "USD", Bucket: "copy:someone", CopiedFrom: "someone", Amount: "200", AmountEUR: sp("184.00")},
+		{Connection: "etoro", Account: "money", Day: "2026-12-17", Currency: "EUR", Bucket: "available", Amount: "50", AmountEUR: sp("50.00")},
+		{Connection: "freedom24", Account: "F1", Day: "2026-12-16", Currency: "USD", Bucket: "available", Amount: "300", AmountEUR: sp("276.00")},
+		{Connection: "freedom24", Account: "F1", Day: "2026-12-16", Currency: "EUR", Bucket: "available", Amount: "2500", AmountEUR: sp("2500.00")},
+		{Connection: "freedom24", Account: "F1", Day: "2026-12-16", Currency: "XYZ", Bucket: "available", Amount: "7"},
+		{Connection: "ibkr", Account: "U1", Day: "2026-12-16", Currency: "USD", Bucket: "available", Amount: "-20", AmountEUR: sp("-18.40")},
+	}
+}
+
+func TestCashByCurrency(t *testing.T) {
+	f := newFixture(t, readToken, adminToken)
+	f.data.cash = cashRows()
+	rec := f.do("GET", "/api/v1/cash?by=currency", readToken)
+	var got []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %v: %s", rec.Code, err, rec.Body)
+	}
+	// Largest in euro first; what has no rate last.
+	want := []map[string]any{
+		{"currency": "EUR", "amount": "2550", "amount_eur": "2550.00", "brokers": "etoro, freedom24"},
+		{"currency": "USD", "amount": "1480.5", "amount_eur": "1362.06", "brokers": "etoro, freedom24, ibkr"},
+		{"currency": "XYZ", "amount": "7", "amount_eur": nil, "brokers": "freedom24"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+	if csv := f.do("GET", "/api/v1/cash?by=currency&format=csv", readToken).Body.String(); !strings.HasPrefix(csv, "currency,amount,amount_eur,brokers\nEUR,2550,2550.00,\"etoro, freedom24\"\n") {
+		t.Errorf("csv %q", csv)
+	}
+	if rec := f.do("GET", "/api/v1/cash?by=colour", readToken); rec.Code != 400 {
+		t.Errorf("an unknown split: %d", rec.Code)
+	}
+	// Without a split: the rows as they are.
+	if rec := f.do("GET", "/api/v1/cash", readToken); !strings.Contains(rec.Body.String(), `"bucket":"copy:someone"`) {
+		t.Errorf("plain cash: %s", rec.Body)
+	}
+}
+
+func TestPageShowsCashInItsOwnCurrency(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
+	f.data.overview = overviewRows()
+	f.data.cash = cashRows()
+	if out := f.do("GET", "/", "").Body.String(); strings.Contains(out, "Cash by currency") || strings.Contains(out, "1,480.50") {
+		t.Error("the page shows cash without a login")
+	}
+	in := getWithCookie(f, "/", cookieFor(readToken)).Body.String()
+	for _, want := range []string{"Cash by currency", "USD", "1,480.50", "1,362.06", "etoro 1,200.50", "freedom24 300.00", "ibkr −20.00",
+		"EUR", "2,550.00", "XYZ", "7.00", "of which 200.00 in copied portfolios"} {
+		if !strings.Contains(in, want) {
+			t.Errorf("logged-in page lacks %q", want)
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -164,12 +165,101 @@ func (s *server) cash(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "%s", err)
 		return
 	}
+	by := r.URL.Query().Get("by")
+	if by != "" && by != "currency" {
+		badRequest(w, "by must be currency")
+		return
+	}
 	rows, err := s.Data.Cash(r.Context(), asOf)
 	if err != nil {
 		s.fail(w, r, "reading cash failed", err)
 		return
 	}
-	s.writeRows(w, r, rows)
+	if by == "" {
+		s.writeRows(w, r, rows)
+		return
+	}
+	out := []currencyCash{}
+	for _, g := range cashByCurrency(rows) {
+		out = append(out, g.currencyCash)
+	}
+	s.writeRows(w, r, out)
+}
+
+// currencyCash is all the cash held in one currency, in that currency.
+type currencyCash struct {
+	Currency  string  `json:"currency"`
+	Amount    string  `json:"amount"`
+	AmountEUR *string `json:"amount_eur"`
+	Brokers   string  `json:"brokers"`
+}
+
+// cashGroup is a currency's cash with where it is.
+type cashGroup struct {
+	currencyCash
+	total, eur decimal.Decimal
+	priced     bool
+	names      []string                   // the brokers, sorted
+	at         map[string]decimal.Decimal // by broker
+	copied     decimal.Decimal            // the part inside copied portfolios
+}
+
+// cashByCurrency adds the cash balances up by currency, each in its own
+// currency: the largest in euro first, what has no euro value last.
+func cashByCurrency(rows []store.CashRow) []*cashGroup {
+	groups := map[string]*cashGroup{}
+	var out []*cashGroup
+	for _, r := range rows {
+		amount, err := decimal.NewFromString(r.Amount)
+		if err != nil {
+			continue
+		}
+		g := groups[r.Currency]
+		if g == nil {
+			g = &cashGroup{currencyCash: currencyCash{Currency: r.Currency}, priced: true, at: map[string]decimal.Decimal{}}
+			groups[r.Currency] = g
+			out = append(out, g)
+		}
+		g.total = g.total.Add(amount)
+		if _, seen := g.at[r.Connection]; !seen {
+			g.names = append(g.names, r.Connection)
+		}
+		g.at[r.Connection] = g.at[r.Connection].Add(amount)
+		if r.CopiedFrom != "" {
+			g.copied = g.copied.Add(amount)
+		}
+		if eur, err := decimal.NewFromString(deref(r.AmountEUR)); r.AmountEUR != nil && err == nil {
+			g.eur = g.eur.Add(eur)
+		} else {
+			g.priced = false
+		}
+	}
+	for _, g := range out {
+		sort.Strings(g.names)
+		g.Amount, g.Brokers = g.total.String(), strings.Join(g.names, ", ")
+		if g.priced {
+			text := g.eur.StringFixed(2)
+			g.AmountEUR = &text
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.priced != b.priced {
+			return a.priced
+		}
+		if !a.eur.Equal(b.eur) {
+			return a.eur.GreaterThan(b.eur)
+		}
+		return a.Currency < b.Currency
+	})
+	return out
+}
+
+func deref(text *string) string {
+	if text == nil {
+		return ""
+	}
+	return *text
 }
 
 func (s *server) valueHistory(w http.ResponseWriter, r *http.Request) {
@@ -361,6 +451,17 @@ type pageOverview struct {
 	MoreHoldings int
 	ByClass      []pageSlice
 	ByBroker     []pageSlice
+	// Cash is the cash in each currency, in that currency.
+	Cash []pageCash
+}
+
+// pageCash is one currency's cash: how much, what it is in euro, and at
+// which brokers.
+type pageCash struct{ Currency, Amount, EUR, Where string }
+
+// plain writes an amount of any currency with two decimals.
+func plain(d decimal.Decimal) string {
+	return strings.Replace(money(d.StringFixed(2)), "-", "−", 1)
 }
 
 type pageChange struct{ Label, Amount, Pct, Tone string }
@@ -584,6 +685,24 @@ func (s *server) pageOverview(ctx context.Context) (*pageOverview, error) {
 		out.Rows = append(out.Rows, a)
 	}
 	out.Total = money(sum.StringFixed(2))
+	if cash, err := s.Data.Cash(ctx, nil); err != nil {
+		logging.From(ctx).Error("status page: reading cash failed", "err", err)
+	} else {
+		for _, g := range cashByCurrency(cash) {
+			if g.total.IsZero() {
+				continue
+			}
+			var where []string
+			for _, name := range g.names {
+				where = append(where, name+" "+plain(g.at[name]))
+			}
+			c := pageCash{Currency: g.Currency, Amount: plain(g.total), EUR: euro(g.AmountEUR), Where: strings.Join(where, " · ")}
+			if !g.copied.IsZero() {
+				c.Where += "; of which " + plain(g.copied) + " in copied portfolios"
+			}
+			out.Cash = append(out.Cash, c)
+		}
+	}
 	s.insights(ctx, out)
 	return out, nil
 }

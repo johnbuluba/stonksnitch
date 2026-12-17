@@ -86,6 +86,13 @@
 {{else}}
 <p class="empty">No positions have been read yet.</p>
 {{end}}
+{{if .Overview.Cash}}
+<h2>Cash by currency</h2>
+<table>
+<thead><tr><th>Currency</th><th>Amount</th><th>In euro</th><th>Where</th></tr></thead>
+<tbody>{{range .Overview.Cash}}<tr><td>{{.Currency}}</td><td class="num">{{.Amount}}</td><td class="num">{{.EUR}}</td><td>{{.Where}}</td></tr>{{end}}</tbody>
+</table>
+{{end}}
 {{if .Overview.Movers}}
 <h2>Moved most in a day</h2>
 <table>
