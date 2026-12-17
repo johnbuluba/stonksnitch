@@ -1,0 +1,347 @@
+package etoro
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/johnbuluba/stonksnitch/internal/model"
+	"github.com/johnbuluba/stonksnitch/internal/source"
+)
+
+const (
+	// accountTrading is the investment account; accountCash is the
+	// separate eToro Money balance.
+	accountTrading = "trading"
+	accountCash    = "cash"
+	// accountCurrency is what eToro values the trading account in.
+	accountCurrency = "USD"
+	// settlementCFD marks a position that is a contract, not the asset.
+	settlementCFD = "0"
+)
+
+func typeClass(instrumentType string) string {
+	switch instrumentType {
+	case "Stocks":
+		return model.Stock
+	case "ETF":
+		return model.ETF
+	case "Crypto":
+		return model.Crypto
+	case "Forex":
+		return model.Currency
+	case "Commodity":
+		return model.Commodity
+	case "Indices":
+		return model.Index
+	case "Bonds":
+		return model.Bond
+	case "Options":
+		return model.Option
+	}
+	return model.OtherAsset
+}
+
+func get(obj map[string]any, name string) string { return source.Text(source.Lookup(obj, name)) }
+
+func amount(obj map[string]any, name, what string) (decimal.Decimal, error) {
+	text := get(obj, name)
+	d, err := source.Dec(text)
+	if err != nil {
+		return d, fmt.Errorf("%s: %s=%q is not a number", what, name, text)
+	}
+	return d, nil
+}
+
+func objects(v any) []map[string]any {
+	items, _ := v.([]any)
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func isTrue(obj map[string]any, name string) bool {
+	b, _ := source.Lookup(obj, name).(bool)
+	return b
+}
+
+// instrument describes an instrument id; an id the broker has not
+// described yet shows as "#<id>" until it has.
+func instrument(env source.Env, id string) model.Instrument {
+	if env.Instrument != nil {
+		if ins, ok := env.Instrument(id); ok {
+			return ins
+		}
+	}
+	return model.Instrument{ExternalID: id, Symbol: "#" + id}
+}
+
+func stamp(text string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339Nano, text)
+	return t.UTC(), err
+}
+
+// Normalise reads one stored eToro answer.
+func (etoro) Normalise(doc source.Stored, env source.Env) (model.Records, error) {
+	var body any
+	if err := source.DecodeJSON(doc.Content, &body); err != nil {
+		return model.Records{}, fmt.Errorf("the answer is not JSON: %w", err)
+	}
+	obj, _ := body.(map[string]any)
+	day := model.Day(doc.FetchedAt)
+	switch doc.Endpoint {
+	case "portfolio":
+		return portfolio(day, obj, env)
+	case "balances":
+		return balances(day, obj)
+	case "trade_history":
+		return tradeHistory(body, env)
+	case "balance_history":
+		return balanceHistory(obj)
+	case "instruments":
+		var recs model.Records
+		for _, i := range objects(obj["results"]) {
+			recs.Instruments = append(recs.Instruments, model.Instrument{
+				ExternalID: get(i, "instrumentId"), Symbol: get(i, "symbol"), Name: get(i, "displayName"), Type: get(i, "type"),
+			})
+		}
+		return recs, nil
+	}
+	return model.Records{}, nil
+}
+
+// position reads one open position and the purchase that opened it.
+func position(day time.Time, p map[string]any, copiedFrom string, env source.Env, recs *model.Records) (decimal.Decimal, error) {
+	id := get(p, "positionID")
+	what := "position " + id
+	invested, err := amount(p, "amount", what)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	units, err := amount(p, "units", what)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	openRate, err := amount(p, "openRate", what)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	pnlObj, _ := source.Lookup(p, "unrealizedPnL").(map[string]any)
+	pnl, err := amount(pnlObj, "pnL", what)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	price, err := amount(pnlObj, "closeRate", what)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	// What the position adds to the account is the money put in plus the
+	// result so far; its size in the market is the exposure, which is
+	// larger with leverage.
+	equity := invested.Add(pnl)
+	exposure := equity
+	if get(pnlObj, "exposureInAccountCurrency") != "" {
+		if exposure, err = amount(pnlObj, "exposureInAccountCurrency", what); err != nil {
+			return decimal.Zero, err
+		}
+	}
+	ins := instrument(env, get(p, "instrumentID"))
+	class := typeClass(ins.Type)
+	if get(p, "settlementTypeID") == settlementCFD {
+		class = model.CFD
+	}
+	leverage := 1
+	if l, err := source.Dec(get(p, "leverage")); err == nil && l.IsPositive() {
+		leverage = int(l.IntPart())
+	}
+	side, opened := "long", model.Buy
+	if !isTrue(p, "isBuy") {
+		side, opened = "short", model.Sell
+	}
+	recs.Positions = append(recs.Positions, model.Position{
+		Account: accountTrading, Date: day, Key: id, Symbol: ins.Symbol, Name: ins.Name, AssetClass: class,
+		Quantity: units, Price: price, Currency: accountCurrency, Equity: equity, Exposure: exposure,
+		Cost: decimal.NewNullDecimal(invested), UnrealisedPnL: decimal.NewNullDecimal(pnl),
+		Leverage: leverage, Side: side, CopiedFrom: copiedFrom,
+	})
+	if when, err := stamp(get(p, "openDateTime")); err == nil {
+		recs.Transactions = append(recs.Transactions, model.Transaction{
+			Account: accountTrading, ExternalID: id + ":open", Time: when, Type: opened, BrokerType: "open", AssetClass: class,
+			Symbol: ins.Symbol, Name: ins.Name, Quantity: decimal.NewNullDecimal(units), Price: decimal.NewNullDecimal(openRate),
+			Currency: accountCurrency, Amount: decimal.NewNullDecimal(invested.Neg()), Copied: copiedFrom != "",
+		})
+	}
+	return equity, nil
+}
+
+func portfolio(day time.Time, body map[string]any, env source.Env) (model.Records, error) {
+	cp, _ := body["clientPortfolio"].(map[string]any)
+	if cp == nil {
+		return model.Records{}, fmt.Errorf("the answer has no clientPortfolio")
+	}
+	recs := model.Records{Snapshots: []model.AccountDate{{Account: accountTrading, Date: day}}}
+	total := decimal.Zero
+	for _, p := range objects(cp["positions"]) {
+		equity, err := position(day, p, "", env, &recs)
+		if err != nil {
+			return recs, err
+		}
+		total = total.Add(equity)
+	}
+	credit, err := amount(cp, "credit", "portfolio")
+	if err != nil {
+		return recs, err
+	}
+	if !credit.IsZero() {
+		recs.Cash = append(recs.Cash, model.Cash{Account: accountTrading, Date: day, Currency: accountCurrency, Bucket: model.BucketAvailable, Amount: credit})
+	}
+	total = total.Add(credit)
+	for _, m := range objects(cp["mirrors"]) {
+		trader := get(m, "parentUsername")
+		if trader == "" {
+			trader = "copy " + get(m, "mirrorID")
+		}
+		for _, p := range objects(m["positions"]) {
+			equity, err := position(day, p, trader, env, &recs)
+			if err != nil {
+				return recs, err
+			}
+			total = total.Add(equity)
+		}
+		// Money given to the copy that it has not invested.
+		idle, err := amount(m, "availableAmount", "copy of "+trader)
+		if err != nil {
+			return recs, err
+		}
+		if !idle.IsZero() {
+			recs.Cash = append(recs.Cash, model.Cash{Account: accountTrading, Date: day, Currency: accountCurrency, Bucket: "copy:" + trader, CopiedFrom: trader, Amount: idle})
+		}
+		total = total.Add(idle)
+	}
+	recs.EmptySnapshot = len(recs.Positions) == 0 && len(recs.Cash) == 0
+	recs.Totals = []model.Total{{Account: accountTrading, Date: day, Currency: accountCurrency, Computed: decimal.NewNullDecimal(total), Source: model.FromSnapshot}}
+	return recs, nil
+}
+
+func accountName(accountType string) string {
+	if strings.EqualFold(accountType, "Trading") {
+		return accountTrading
+	}
+	return strings.ToLower(accountType)
+}
+
+// balances gives eToro's own figure for each account.
+func balances(day time.Time, body map[string]any) (model.Records, error) {
+	var recs model.Records
+	for _, b := range objects(body["balances"]) {
+		account, currency := accountName(get(b, "accountType")), get(b, "currency")
+		balance, err := amount(b, "balance", "balance of "+account)
+		if err != nil {
+			return recs, err
+		}
+		total := model.Total{Account: account, Date: day, Currency: currency, Broker: decimal.NewNullDecimal(balance), Source: model.FromSnapshot}
+		if account != accountTrading {
+			// A plain money account: the balance is all there is to it.
+			recs.Snapshots = append(recs.Snapshots, model.AccountDate{Account: account, Date: day})
+			if !balance.IsZero() {
+				recs.Cash = append(recs.Cash, model.Cash{Account: account, Date: day, Currency: currency, Bucket: model.BucketAvailable, Amount: balance})
+			}
+			total.Computed = decimal.NewNullDecimal(balance)
+		}
+		recs.Totals = append(recs.Totals, total)
+	}
+	return recs, nil
+}
+
+// tradeHistory turns each closed position into the trade that opened it
+// and the trade that closed it.
+func tradeHistory(body any, env source.Env) (model.Records, error) {
+	var recs model.Records
+	for _, t := range objects(body) {
+		id := get(t, "positionId")
+		what := "closed position " + id
+		units, err := amount(t, "units", what)
+		if err != nil {
+			return recs, err
+		}
+		openRate, err := amount(t, "openRate", what)
+		if err != nil {
+			return recs, err
+		}
+		closeRate, err := amount(t, "closeRate", what)
+		if err != nil {
+			return recs, err
+		}
+		invested, err := amount(t, "investment", what)
+		if err != nil {
+			return recs, err
+		}
+		profit, err := amount(t, "netProfit", what)
+		if err != nil {
+			return recs, err
+		}
+		fees, err := amount(t, "fees", what)
+		if err != nil {
+			return recs, err
+		}
+		opened, err := stamp(get(t, "openTimestamp"))
+		if err != nil {
+			return recs, fmt.Errorf("%s: openTimestamp %q is not a time", what, get(t, "openTimestamp"))
+		}
+		closed, err := stamp(get(t, "closeTimestamp"))
+		if err != nil {
+			return recs, fmt.Errorf("%s: closeTimestamp %q is not a time", what, get(t, "closeTimestamp"))
+		}
+		ins := instrument(env, get(t, "instrumentId"))
+		class := typeClass(ins.Type)
+		long := isTrue(t, "isBuy")
+		// The history does not say whether a position was a contract;
+		// leverage or a short can only have been one.
+		if lev, _ := source.Dec(get(t, "leverage")); lev.GreaterThan(decimal.NewFromInt(1)) || !long {
+			class = model.CFD
+		}
+		openType, closeType := model.Buy, model.Sell
+		if !long {
+			openType, closeType = model.Sell, model.Buy
+		}
+		copied := get(t, "parentPositionId") != "" && get(t, "parentPositionId") != "0"
+		base := model.Transaction{Account: accountTrading, AssetClass: class, Symbol: ins.Symbol, Name: ins.Name,
+			Quantity: decimal.NewNullDecimal(units), Currency: accountCurrency, Copied: copied}
+		open, cls := base, base
+		open.ExternalID, open.Time, open.Type, open.BrokerType = id+":open", opened, openType, "open"
+		open.Price, open.Amount = decimal.NewNullDecimal(openRate), decimal.NewNullDecimal(invested.Neg())
+		cls.ExternalID, cls.Time, cls.Type, cls.BrokerType = id+":close", closed, closeType, "close"
+		cls.Price, cls.Amount = decimal.NewNullDecimal(closeRate), decimal.NewNullDecimal(invested.Add(profit))
+		cls.Fee, cls.FeeCurrency = decimal.NewNullDecimal(fees), accountCurrency
+		recs.Transactions = append(recs.Transactions, open, cls)
+	}
+	return recs, nil
+}
+
+// balanceHistory gives eToro's end-of-day value of each account.
+func balanceHistory(body map[string]any) (model.Records, error) {
+	var recs model.Records
+	for _, s := range objects(body["snapshots"]) {
+		when, err := time.Parse(time.DateOnly, get(s, "date"))
+		if err != nil {
+			return recs, fmt.Errorf("balance history: date %q is not a date", get(s, "date"))
+		}
+		for _, a := range objects(s["accountSnapshots"]) {
+			total, err := amount(a, "total", "balance history "+get(s, "date"))
+			if err != nil {
+				return recs, err
+			}
+			recs.Totals = append(recs.Totals, model.Total{
+				Account: accountName(get(a, "accountType")), Date: when, Currency: get(a, "currency"),
+				Broker: decimal.NewNullDecimal(total), Source: model.FromHistory,
+			})
+		}
+	}
+	return recs, nil
+}
