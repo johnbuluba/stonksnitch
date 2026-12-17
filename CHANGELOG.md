@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/johnbuluba/stonksnitch/compare/v0.3.0...v0.3.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* the dashboard role is also allowed to connect to the database ([ed3ee5f](https://github.com/johnbuluba/stonksnitch/commit/ed3ee5fae9cf3c9907a50b11351a9f4f8bc833fc))
+
 ## [0.3.0](https://github.com/johnbuluba/stonksnitch/compare/v0.2.1...v0.3.0) (2026-12-17)
 
 
