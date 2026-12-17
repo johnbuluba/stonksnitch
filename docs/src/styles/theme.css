@@ -1,0 +1,169 @@
+/* stonksnitch: a canary that sings what the brokers said.
+   Canary yellow on banknote ink; teal for what goes up, coral for the beak. */
+@import '@fontsource-variable/bricolage-grotesque';
+@import '@fontsource-variable/instrument-sans';
+@import '@fontsource-variable/jetbrains-mono';
+
+:root {
+	--ss-canary: #ffd43b;
+	--ss-canary-deep: #f2b705;
+	--ss-ink: #17233b;
+	--ss-teal: #2dd4b4;
+	--ss-coral: #f0624d;
+
+	--sl-font: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
+	--sl-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--ss-font-display: 'Bricolage Grotesque Variable', var(--sl-font);
+
+	--sl-text-h1: 2.75rem;
+	--sl-text-h2: 1.85rem;
+	--sl-text-h3: 1.35rem;
+	--sl-content-width: 46rem;
+}
+
+/* Dark: ink for the page, canary for what can be pressed. */
+:root {
+	--sl-color-accent-low: #3a3209;
+	--sl-color-accent: #d9a900;
+	--sl-color-accent-high: #ffe07a;
+	--sl-color-white: #f4f7fc;
+	--sl-color-gray-1: #e3e9f3;
+	--sl-color-gray-2: #b9c4d6;
+	--sl-color-gray-3: #8493ac;
+	--sl-color-gray-4: #4e5d78;
+	--sl-color-gray-5: #2c3a55;
+	--sl-color-gray-6: #1c2942;
+	--sl-color-black: #121c31;
+	/* Notes speak in teal, not in the stock blue. */
+	--sl-color-blue-low: #0d3b36;
+	--sl-color-blue: #2dd4b4;
+	--sl-color-blue-high: #b5f2e6;
+}
+
+/* Light: cool paper, ink text, teal links (yellow does not read on white). */
+:root[data-theme='light'] {
+	--sl-color-accent-low: #d5f3ec;
+	--sl-color-accent: #0b7a6c;
+	--sl-color-accent-high: #0a4f47;
+	--sl-color-white: #17233b;
+	--sl-color-gray-1: #24324d;
+	--sl-color-gray-2: #3a4963;
+	--sl-color-gray-3: #5b6b86;
+	--sl-color-gray-4: #8a97ad;
+	--sl-color-gray-5: #c3ccd9;
+	--sl-color-gray-6: #e9edf3;
+	--sl-color-gray-7: #f4f6f9;
+	--sl-color-black: #fbfcfd;
+	--sl-color-blue-low: #d5f3ec;
+	--sl-color-blue: #0b7a6c;
+	--sl-color-blue-high: #0a4f47;
+}
+
+h1,
+h2,
+h3,
+h4,
+.site-title {
+	font-family: var(--ss-font-display);
+	letter-spacing: -0.015em;
+}
+h1 {
+	font-weight: 750;
+	font-variation-settings: 'wdth' 88;
+	line-height: 1.05;
+}
+h2,
+h3 {
+	font-weight: 680;
+}
+.site-title {
+	font-weight: 750;
+	font-size: 1.3rem;
+}
+.site-title img {
+	height: 2.4rem;
+}
+
+/* The main action is the canary itself, in both themes. */
+.sl-link-button.primary {
+	background: var(--ss-canary);
+	border-color: var(--ss-canary);
+	color: var(--ss-ink);
+	font-weight: 650;
+}
+.sl-link-button.primary:hover {
+	background: var(--ss-canary-deep);
+	border-color: var(--ss-canary-deep);
+	color: var(--ss-ink);
+}
+
+/* Where you are in the sidebar: a canary perch on the left, not a filled pill. */
+nav.sidebar a[aria-current='page'],
+nav.sidebar a[aria-current='page']:hover,
+nav.sidebar a[aria-current='page']:focus {
+	background: transparent;
+	color: var(--sl-color-white);
+	font-weight: 650;
+	box-shadow: inset 4px 0 0 var(--ss-canary);
+	border-radius: 0;
+}
+
+/* Tables carry most of these docs: quiet rules, a firm head. */
+.sl-markdown-content table {
+	font-size: var(--sl-text-sm);
+}
+.sl-markdown-content th {
+	font-family: var(--ss-font-display);
+	font-weight: 650;
+	border-bottom: 2px solid var(--sl-color-gray-4);
+}
+.sl-markdown-content :is(td, th) code {
+	white-space: nowrap;
+}
+
+/* Landing page. */
+.hero {
+	padding-block: clamp(2rem, 6vw, 5rem);
+}
+.hero h1 {
+	font-size: clamp(3rem, 8vw, 5.25rem);
+	font-weight: 800;
+	font-variation-settings: 'wdth' 82;
+	letter-spacing: -0.03em;
+}
+.hero > img {
+	width: min(100%, 34rem) !important;
+	height: auto !important;
+}
+@media (min-width: 50rem) {
+	.hero {
+		grid-template-columns: 6fr 5fr !important;
+	}
+}
+.hero .tagline {
+	color: var(--sl-color-gray-2);
+	max-width: 34rem;
+}
+
+.ss-points {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 2.25rem 3rem;
+	margin-block: 3rem;
+}
+.ss-points > div {
+	margin: 0;
+}
+@media (max-width: 40rem) {
+	.ss-points {
+		grid-template-columns: 1fr;
+	}
+}
+.ss-points h3 {
+	font-size: var(--sl-text-h4);
+	margin: 0 0 0.4rem;
+}
+.ss-points p {
+	margin: 0;
+	color: var(--sl-color-gray-2);
+}

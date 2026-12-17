@@ -6,6 +6,7 @@ version: 0.14.1 # x-release-please-version
 appVersion: "0.14.1" # x-release-please-version
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/johnbuluba/stonksnitch
+icon: https://johnbuluba.github.io/stonksnitch/logo.png
 sources:
   - https://github.com/johnbuluba/stonksnitch
 keywords:

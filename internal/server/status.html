@@ -5,15 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="60">
 <title>stonksnitch</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHRpdGxlPnN0b25rc25pdGNoPC90aXRsZT48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNCIgZmlsbD0iIzE3MjMzQiIvPjxwYXRoIGQ9Ik00MiAyN2w1LTYgNSA0IDgtMTIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzJERDRCNCIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Ik0xNSA0M0w0IDUwbDMtMTF6IiBmaWxsPSIjRjJCNzA1Ii8+PGVsbGlwc2UgY3g9IjIzIiBjeT0iNDAiIHJ4PSIxNSIgcnk9IjEyIiB0cmFuc2Zvcm09InJvdGF0ZSgtMTggMjMgNDApIiBmaWxsPSIjRkZENDNCIi8+PGNpcmNsZSBjeD0iMzAiIGN5PSIyNyIgcj0iMTAiIGZpbGw9IiNGRkQ0M0IiLz48cGF0aCBkPSJNMTIgNDFjMy03IDEyLTkgMTktNS0yIDctMTAgMTEtMTkgNXoiIGZpbGw9IiNGMkI3MDUiLz48cGF0aCBkPSJNMzguNSAyMy41bDggMS4yLTcuNiAzLjJ6IiBmaWxsPSIjRjA2MjREIi8+PHBhdGggZD0iTTM4LjYgMjkuMmw2IDIuNC03IDF6IiBmaWxsPSIjRjA2MjREIi8+PGNpcmNsZSBjeD0iMzIiIGN5PSIyNC41IiByPSIxLjkiIGZpbGw9IiMxNzIzM0IiLz48cGF0aCBkPSJNOCA1NWgzNCIgc3Ryb2tlPSIjNUI2Qjg2IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxwYXRoIGQ9Ik0yMiA1MHY1TTI4IDUwdjUiIHN0cm9rZT0iI0YwNjI0RCIgc3Ryb2tlLXdpZHRoPSIyLjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==">
 <style>
-  :root { color-scheme: light dark; --ok: #1a7f37; --bad: #b42318; --warn: #9a6700; --muted: #6b7280; --line: #d0d7de; }
-  @media (prefers-color-scheme: dark) { :root { --ok: #3fb950; --bad: #f85149; --warn: #d29922; --muted: #9ca3af; --line: #30363d; } }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 68rem; padding: 0 1rem; }
-  h1 { font-size: 1.4rem; margin: 0; }
-  p.tag { color: var(--muted); margin: .2rem 0 1.5rem; }
+  /* The project's colours: canary yellow on banknote ink, teal for what goes up. */
+  :root { color-scheme: light dark; --canary: #ffd43b; --bg: #f7f8fa; --fg: #17233b; --ok: #0b7a6c; --bad: #c0392b; --warn: #946200; --muted: #5b6b86; --line: #d6dce6; --bar: #0b7a6c; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121c31; --fg: #e3e9f3; --ok: #2dd4b4; --bad: #ff8a78; --warn: #ffd43b; --muted: #8493ac; --line: #2c3a55; --bar: #2dd4b4; } }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 68rem; padding: 0 1rem; background: var(--bg); color: var(--fg); }
+  header { display: flex; align-items: center; gap: .9rem; margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 3px solid var(--canary); }
+  header .mark { height: 3rem; flex: none; }
+  h1 { font-size: 1.7rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; margin: 0; }
+  p.tag { color: var(--muted); margin: .1rem 0 0; }
+  a { color: var(--ok); }
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: .55rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  th { font-size: .85rem; font-weight: 600; color: var(--muted); border-bottom: 2px solid var(--line); }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
   td.when { white-space: nowrap; }
   .name { font-weight: 600; }
@@ -25,20 +30,23 @@
   .changes { margin: .9rem .75rem 0; }
   .change { margin-right: 1.75rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .barcell { width: 22%; vertical-align: middle; }
-  .bar { background: var(--muted); opacity: .55; height: .55rem; border-radius: 2px; min-width: 1px; }
+  .bar { background: var(--bar); opacity: .75; height: .55rem; border-radius: 2px; min-width: 1px; }
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem; }
   @media (max-width: 48rem) { .split { grid-template-columns: 1fr; } }
   code { font-size: .85em; }
   form { margin-top: 1.25rem; }
   form.login { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
   input, button { font: inherit; padding: .35rem .6rem; }
+  input { background: transparent; color: inherit; border: 1px solid var(--muted); border-radius: 4px; }
+  button { background: var(--canary); color: #17233b; border: 0; border-radius: 4px; font-weight: 600; cursor: pointer; }
   footer { color: var(--muted); font-size: .8rem; margin-top: 1.5rem; }
   .empty { color: var(--muted); padding: 2rem 0; }
 </style>
 </head>
 <body>
-<h1>stonksnitch</h1>
-<p class="tag">It tells on all your brokers.</p>
+<header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="1 9 62 50"><path d="M42 27l5-6 5 4 8-12" fill="none" stroke="#2DD4B4" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 43L4 50l3-11z" fill="#F2B705"/><ellipse cx="23" cy="40" rx="15" ry="12" transform="rotate(-18 23 40)" fill="#FFD43B"/><circle cx="30" cy="27" r="10" fill="#FFD43B"/><path d="M12 41c3-7 12-9 19-5-2 7-10 11-19 5z" fill="#F2B705"/><path d="M38.5 23.5l8 1.2-7.6 3.2z" fill="#F0624D"/><path d="M38.6 29.2l6 2.4-7 1z" fill="#F0624D"/><circle cx="32" cy="24.5" r="1.9" fill="#17233B"/><path d="M8 55h34" stroke="#5B6B86" stroke-width="3" stroke-linecap="round"/><path d="M22 50v5M28 50v5" stroke="#F0624D" stroke-width="2.2" stroke-linecap="round"/></svg>
+<div><h1>stonksnitch</h1>
+<p class="tag">It tells on all your brokers.</p></div></header>
 {{if .Rows}}
 <table>
 <thead><tr><th>Connection</th><th>State</th><th>Last successful sync</th><th>Next sync</th><th>Stored documents</th><th>Key expires</th></tr></thead>

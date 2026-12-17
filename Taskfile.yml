@@ -46,6 +46,12 @@ tasks:
     cmds:
       - gofmt -w .
 
+  brand:
+    desc: Render the banner, social card and logo PNGs from docs/brand
+    dir: docs
+    cmds:
+      - sh brand/render.sh
+
   lint:
     desc: gofmt, go vet, golangci-lint and govulncheck (the last two when installed)
     cmds:

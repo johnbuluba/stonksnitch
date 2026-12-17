@@ -12,6 +12,13 @@ export default defineConfig({
 		starlight({
 			title: 'stonksnitch',
 			description: 'A read-only, self-hosted gateway to your broker accounts.',
+			logo: { src: './src/assets/logo.svg', alt: '' },
+			customCss: ['./src/styles/theme.css'],
+			head: [
+				{ tag: 'meta', attrs: { property: 'og:image', content: 'https://johnbuluba.github.io/stonksnitch/og.png' } },
+				{ tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+				{ tag: 'meta', attrs: { name: 'theme-color', content: '#17233b' } },
+			],
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/johnbuluba/stonksnitch' }],
 			editLink: { baseUrl: 'https://github.com/johnbuluba/stonksnitch/edit/main/docs/' },
 			lastUpdated: true,

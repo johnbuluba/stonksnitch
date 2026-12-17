@@ -185,7 +185,7 @@ func TestOrders(t *testing.T) {
 		"fill":{"id":80,"filledAt":"2026-12-02T10:00:00Z","type":"TRADE","quantity":-3,"price":100,"walletImpact":{"currency":"EUR","netValue":-299.5,"taxes":[]}}}`
 	// Trading 212 sends a split as a sell of the old shares and a buy of the
 	// new ones, each with a net value although no money moves.
-	split := `{"order":{"id":9,"side":"SELL","ticker":"ACME_US_EQ"},"fill":{"id":90,"filledAt":"2026-12-03T10:00:00Z","type":"STOCK_SPLIT","quantity":-10,"price":2,"walletImpact":{"currency":"EUR","netValue":104.84,"taxes":[]}}}`
+	split := `{"order":{"id":9,"side":"SELL","ticker":"ACME_US_EQ"},"fill":{"id":90,"filledAt":"2026-12-03T10:00:00Z","type":"STOCK_SPLIT","quantity":-10,"price":2,"walletImpact":{"currency":"EUR","netValue":250.5,"taxes":[]}}}`
 	cancelled := `{"order":{"id":10,"side":"BUY","status":"CANCELLED","ticker":"ACME_US_EQ","createdAt":"2026-12-04T10:00:00Z"}}`
 	nullFill := `{"order":{"id":11,"side":"BUY","status":"REJECTED","ticker":"ACME_US_EQ"},"fill":null}`
 	recs := norm(t, "orders", page("", buy, sell, split, cancelled, nullFill))

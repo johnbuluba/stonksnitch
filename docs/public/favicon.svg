@@ -1,5 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#3b4bdb"/>
-  <path d="M6 22l6-7 5 4 9-10" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="26" cy="9" r="2.6" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>stonksnitch</title>
+  <rect width="64" height="64" rx="14" fill="#17233B"/>
+  <path d="M42 27l5-6 5 4 8-12" fill="none" stroke="#2DD4B4" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M15 43L4 50l3-11z" fill="#F2B705"/>
+  <ellipse cx="23" cy="40" rx="15" ry="12" transform="rotate(-18 23 40)" fill="#FFD43B"/>
+  <circle cx="30" cy="27" r="10" fill="#FFD43B"/>
+  <path d="M12 41c3-7 12-9 19-5-2 7-10 11-19 5z" fill="#F2B705"/>
+  <path d="M38.5 23.5l8 1.2-7.6 3.2z" fill="#F0624D"/>
+  <path d="M38.6 29.2l6 2.4-7 1z" fill="#F0624D"/>
+  <circle cx="32" cy="24.5" r="1.9" fill="#17233B"/>
+  <path d="M8 55h34" stroke="#5B6B86" stroke-width="3" stroke-linecap="round"/>
+  <path d="M22 50v5M28 50v5" stroke="#F0624D" stroke-width="2.2" stroke-linecap="round"/>
 </svg>

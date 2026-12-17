@@ -1,19 +1,26 @@
-# stonksnitch
+<p align="center">
+  <a href="https://johnbuluba.github.io/stonksnitch/"><img src="docs/public/banner.png" alt="stonksnitch: it tells on all your brokers" width="820"></a>
+</p>
 
-[![ci](https://github.com/johnbuluba/stonksnitch/actions/workflows/ci.yml/badge.svg)](https://github.com/johnbuluba/stonksnitch/actions/workflows/ci.yml)
-[![docs](https://github.com/johnbuluba/stonksnitch/actions/workflows/docs.yml/badge.svg)](https://johnbuluba.github.io/stonksnitch/)
-[![release](https://img.shields.io/github/v/release/johnbuluba/stonksnitch)](https://github.com/johnbuluba/stonksnitch/releases)
-[![licence](https://img.shields.io/github/license/johnbuluba/stonksnitch)](LICENSE)
+<p align="center">
+  <a href="https://github.com/johnbuluba/stonksnitch/actions/workflows/ci.yml"><img src="https://github.com/johnbuluba/stonksnitch/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://johnbuluba.github.io/stonksnitch/"><img src="https://github.com/johnbuluba/stonksnitch/actions/workflows/docs.yml/badge.svg" alt="docs"></a>
+  <a href="https://github.com/johnbuluba/stonksnitch/releases"><img src="https://img.shields.io/github/v/release/johnbuluba/stonksnitch" alt="release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/johnbuluba/stonksnitch" alt="licence"></a>
+</p>
 
-It tells on all your brokers.
+<p align="center">
+  <a href="https://johnbuluba.github.io/stonksnitch/"><b>Documentation</b></a> ·
+  <a href="https://johnbuluba.github.io/stonksnitch/start/quick-start/">Quick start</a> ·
+  <a href="https://johnbuluba.github.io/stonksnitch/brokers/">Brokers</a> ·
+  <a href="https://johnbuluba.github.io/stonksnitch/reference/api/">API</a>
+</p>
 
 A read-only, self-hosted gateway to your broker accounts. It logs in to your
 brokers with read-only keys on a schedule, keeps what they report in
 PostgreSQL, and shows it in one place: positions, cash, account totals with
 their history, and transactions, valued in one base currency. Think of what
 Prowlarr is for indexers.
-
-**Documentation: <https://johnbuluba.github.io/stonksnitch/>**
 
 | Broker | How | What is read |
 |---|---|---|

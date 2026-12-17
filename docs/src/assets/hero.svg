@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 460" role="img" aria-label="A canary on a perch singing a slip of paper that lists what each broker reported and their total">
+<defs><filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#17233B" flood-opacity=".18"/></filter></defs>
+<g transform="rotate(1.6 445.0 190.0)" filter="url(#s)"><path d="M300 40h290v300L575.5 348L561.0 340L546.5 348L532.0 340L517.5 348L503.0 340L488.5 348L474.0 340L459.5 348L445.0 340L430.5 348L416.0 340L401.5 348L387.0 340L372.5 348L358.0 340L343.5 348L329.0 340L314.5 348L300.0 340z" fill="#FFFFFF" stroke="#D6DCE6"/>
+<text x="322" y="78" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#17233B">what your brokers said</text>
+<text x="322" y="98" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#5B6B86">today, in one currency</text>
+<path d="M322 112h246" stroke="#17233B" stroke-width="1.5" stroke-dasharray="2 4"/>
+<text x="322" y="140" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#17233B">Interactive Brokers</text>
+<text x="568" y="140" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#17233B" text-anchor="end">48,210.55</text>
+<text x="322" y="174" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#17233B">Freedom24</text>
+<text x="568" y="174" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#17233B" text-anchor="end">12,904.10</text>
+<text x="322" y="208" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#17233B">eToro</text>
+<text x="568" y="208" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#17233B" text-anchor="end">7,315.82</text>
+<text x="322" y="242" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#17233B">Trading 212</text>
+<text x="568" y="242" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#17233B" text-anchor="end">2,640.75</text>
+<path d="M322 260h246" stroke="#17233B" stroke-width="1.5" stroke-dasharray="2 4"/>
+<rect x="314" y="272" width="262" height="34" rx="4" fill="#FFD43B"/>
+<text x="322" y="294" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#17233B">total</text>
+<text x="568" y="294" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#17233B" text-anchor="end">EUR 71,071.22</text>
+</g>
+<path d="M236 236l22-24 20 14 30-44" fill="none" stroke="#2DD4B4" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(30 122) scale(4.4)">
+  <path d="M15 43L4 50l3-11z" fill="#F2B705"/>
+  <ellipse cx="23" cy="40" rx="15" ry="12" transform="rotate(-18 23 40)" fill="#FFD43B"/>
+  <circle cx="30" cy="27" r="10" fill="#FFD43B"/>
+  <path d="M12 41c3-7 12-9 19-5-2 7-10 11-19 5z" fill="#F2B705"/>
+  <path d="M38.5 23.5l8 1.2-7.6 3.2z" fill="#F0624D"/>
+  <path d="M38.6 29.2l6 2.4-7 1z" fill="#F0624D"/>
+  <circle cx="32" cy="24.5" r="1.9" fill="#17233B"/>
+  <path d="M22 50v5M28 50v5" stroke="#F0624D" stroke-width="2.2" stroke-linecap="round"/></g>
+<path d="M20 366h250" stroke="#5B6B86" stroke-width="13" stroke-linecap="round"/>
+</svg>

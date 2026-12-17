@@ -3,6 +3,9 @@ title: stonksnitch
 description: A read-only, self-hosted gateway to your broker accounts.
 template: splash
 hero:
+  image:
+    file: ../../assets/hero.svg
+    alt: A canary on a perch singing a slip of paper that lists what each broker reported and their total.
   tagline: It tells on all your brokers. One self-hosted, read-only service that collects what Interactive Brokers, Freedom24, eToro and Trading 212 report and shows it in one place.
   actions:
     - text: Quick start
@@ -17,26 +20,26 @@ hero:
       variant: minimal
 ---
 
-import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { LinkCard, CardGrid } from '@astrojs/starlight/components';
 
-<CardGrid>
-	<Card title="One overview" icon="list-format">
-		Positions, cash, account totals with their history, and transactions from every
-		broker, valued in one base currency of your choice.
-	</Card>
-	<Card title="Read-only by construction" icon="approve-check">
-		Every request to a broker passes one client that refuses anything not on a short
-		list of reading endpoints. Nothing can place an order or move money.
-	</Card>
-	<Card title="The broker's own figures" icon="seti:json">
-		Values come from the brokers, not from a price feed, and are checked against each
-		broker's own account total.
-	</Card>
-	<Card title="Yours to read" icon="open-book">
-		A status page, a JSON and CSV API with an OpenAPI description, a database view
-		for Grafana, and Prometheus metrics with ready-made alerts.
-	</Card>
-</CardGrid>
+<div class="ss-points not-content">
+	<div>
+		<h3>One overview</h3>
+		<p>Positions, cash, account totals with their history, and transactions from every broker, valued in one base currency of your choice.</p>
+	</div>
+	<div>
+		<h3>Read-only by construction</h3>
+		<p>Every request to a broker passes one client that refuses anything not on a short list of reading endpoints. Nothing can place an order or move money.</p>
+	</div>
+	<div>
+		<h3>The broker's own figures</h3>
+		<p>Values come from the brokers, not from a price feed, and are checked against each broker's own account total.</p>
+	</div>
+	<div>
+		<h3>Yours to read</h3>
+		<p>A status page, a JSON and CSV API with an OpenAPI description, a database view for Grafana, and Prometheus metrics with ready-made alerts.</p>
+	</div>
+</div>
 
 ## Supported brokers
 
