@@ -287,6 +287,10 @@ func TestGrantReadAndRebuildingFlag(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `CREATE ROLE ?`, bun.Ident(role)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.db.ExecContext(ctx, `REVOKE CONNECT ON DATABASE postgres FROM PUBLIC`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.db.ExecContext(ctx, `GRANT CONNECT ON DATABASE postgres TO PUBLIC`) })
 	t.Cleanup(func() {
 		_, _ = s.db.ExecContext(ctx, `DROP OWNED BY ?`, bun.Ident(role))
 		_, _ = s.db.ExecContext(ctx, `DROP ROLE ?`, bun.Ident(role))
@@ -298,6 +302,12 @@ func TestGrantReadAndRebuildingFlag(t *testing.T) {
 	_ = s.db.NewRaw(`SELECT has_table_privilege(?, 'portfolio_daily', 'SELECT'), has_table_privilege(?, 'raw_documents', 'SELECT')`, role, role).Scan(ctx, &view, &raw)
 	if !view || raw {
 		t.Errorf("the role can read the view: %v; the raw answers: %v", view, raw)
+	}
+	// Databases made by an operator often do not let everyone connect.
+	var connect bool
+	_ = s.db.NewRaw(`SELECT has_database_privilege(?, current_database(), 'CONNECT')`, role).Scan(ctx, &connect)
+	if !connect {
+		t.Error("the role may not connect to the database")
 	}
 	if on, _ := s.Rebuilding(ctx); on {
 		t.Error("rebuilding before anything")

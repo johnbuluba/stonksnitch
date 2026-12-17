@@ -355,6 +355,14 @@ func (s *Store) GrantRead(ctx context.Context, role string) (bool, error) {
 			return false, fmt.Errorf("store: grant read on %s: %w", table, err)
 		}
 	}
+	// A database created by an operator may not let every role connect.
+	var database string
+	if err := s.db.NewRaw(`SELECT current_database()`).Scan(ctx, &database); err != nil {
+		return false, fmt.Errorf("store: grant read: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `GRANT CONNECT ON DATABASE ? TO ?`, bun.Ident(database), bun.Ident(role)); err != nil {
+		return false, fmt.Errorf("store: grant connect: %w", err)
+	}
 	if _, err := s.db.ExecContext(ctx, `GRANT USAGE ON SCHEMA public TO ?`, bun.Ident(role)); err != nil {
 		return false, fmt.Errorf("store: grant read: %w", err)
 	}
