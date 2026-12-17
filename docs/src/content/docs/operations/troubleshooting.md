@@ -23,10 +23,12 @@ you need to do anything.
 - A failed sync is tried again **after 30 minutes**.
 - **Key and settings problems wait a whole interval** instead. Retrying cannot fix
   them, and Interactive Brokers blocks a token after repeated failures.
-- After you fixed the cause, you do not have to wait:
+- **After you replaced a key or corrected a setting, restart the service**: a failed
+  connection whose key or settings changed is tried again at once.
+- If the cause was outside stonksnitch (an IP restriction lifted at the broker, for
+  example), nothing changed that it could notice. Do not wait:
   [start a sync](/stonksnitch/using/api/#start-a-sync-now) through the API, or run
-  `stonksnitch sync --connection NAME`. A restart alone does not retry sooner: the
-  waiting time is counted from the last attempt, which is remembered.
+  `stonksnitch sync --connection NAME`.
 
 ## Common situations
 

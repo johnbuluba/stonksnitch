@@ -4,10 +4,13 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,7 +25,7 @@ import (
 
 // DB is the storage the engine needs; *store.Store implements it.
 type DB interface {
-	StartRun(ctx context.Context, connection string) (int64, error)
+	StartRun(ctx context.Context, connection, fingerprint string) (int64, error)
 	FinishRun(ctx context.Context, id int64, ok bool, docsNew, docsSeen int, errClass, errText string) error
 	CloseOpenRuns(ctx context.Context, errText string) (int, error)
 	LastRun(ctx context.Context, connection string) (*store.Run, error)
@@ -371,7 +374,7 @@ func (e *Engine) run(ctx context.Context, c *connection) error {
 	if lastOK != nil {
 		since = *lastOK
 	}
-	runID, err := e.db.StartRun(ctx, name)
+	runID, err := e.db.StartRun(ctx, name, fingerprint(c.cfg))
 	if err != nil {
 		logging.From(ctx).Error("sync could not start", "err", e.redact.Error(err))
 		return e.redact.Error(err)
@@ -520,7 +523,7 @@ func (e *Engine) Statuses(ctx context.Context) ([]Status, error) {
 			}
 		}
 		if c.problem == "" {
-			due := nextDue(st.LastRun, c.cfg.Interval, e.now())
+			due := nextDue(st.LastRun, c.cfg.Interval, e.now(), fingerprint(c.cfg))
 			st.NextDue = &due
 		}
 		out = append(out, st)
@@ -528,8 +531,37 @@ func (e *Engine) Statuses(ctx context.Context) ([]Status, error) {
 	return out, nil
 }
 
+// fingerprint is a short digest of what a sync of the connection runs with:
+// its kind, its settings and its keys. It only serves to notice that
+// something changed since a failed run. The note of when a key expires is
+// not part of it, because no sync depends on it. Sixteen hex digits of a
+// SHA-256 say nothing usable about a key.
+func fingerprint(cfg config.Connection) string {
+	h := sha256.New()
+	part := func(s string) {
+		// Lengths keep names and values from running into each other.
+		_, _ = fmt.Fprintf(h, "%d:%s,", len(s), s)
+	}
+	part(cfg.Kind)
+	for _, m := range []map[string]string{cfg.Settings, cfg.Secrets} {
+		names := make([]string, 0, len(m))
+		for name := range m {
+			if name != source.SettingKeyExpiresOn {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		part(strconv.Itoa(len(names)))
+		for _, name := range names {
+			part(name)
+			part(m[name])
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
 // nextDue says when a connection should sync next.
-func nextDue(last *store.Run, interval time.Duration, now time.Time) time.Time {
+func nextDue(last *store.Run, interval time.Duration, now time.Time, current string) time.Time {
 	if last == nil {
 		return now
 	}
@@ -537,6 +569,11 @@ func nextDue(last *store.Run, interval time.Duration, now time.Time) time.Time {
 	// A run without a recorded end counts as failed: whoever asks is not
 	// running it.
 	failed := last.OK == nil || !*last.OK
+	// The key or a setting is no longer what the failed run had: that is
+	// what fixing it looks like, so it is tried at once.
+	if failed && last.Fingerprint != "" && last.Fingerprint != current {
+		return now
+	}
 	// A refused key or a wrong setting does not fix itself, and IBKR blocks
 	// a token after repeated failures: those wait a whole interval.
 	persistent := last.ErrorClass == string(source.ClassAuth) || last.ErrorClass == string(source.ClassConfig)

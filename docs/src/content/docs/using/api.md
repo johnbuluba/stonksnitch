@@ -74,10 +74,11 @@ nothing is loaded from another site.
 
 ## Transactions are capped at 10,000 per answer
 
-`limit` is at most 10,000, which is also what you get when you leave it out. To read
-more, ask again with `to` set to the day of the oldest row you received, until an
-answer comes back with fewer rows than the limit. The rows of that day come a second
-time: drop the ones you already have.
+`limit` is at most 10,000, which is also what you get when you leave it out. When
+older rows exist beyond the limit, the answer carries the header
+**`X-Stonksnitch-More: true`**. To read on, ask again with `to` set to the day of the
+oldest row you received, until an answer comes without that header. The rows of that
+day come a second time: drop the ones you already have.
 
 ## Start a sync now
 

@@ -38,10 +38,10 @@ type finish struct {
 
 func newFakeDB() *fakeDB { return &fakeDB{docs: map[string]map[string]bool{}} }
 
-func (d *fakeDB) StartRun(_ context.Context, conn string) (int64, error) {
+func (d *fakeDB) StartRun(_ context.Context, conn, fp string) (int64, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	r := &store.Run{ID: int64(len(d.runs) + 1), Connection: conn, StartedAt: time.Now().UTC()}
+	r := &store.Run{ID: int64(len(d.runs) + 1), Connection: conn, StartedAt: time.Now().UTC(), Fingerprint: fp}
 	d.runs = append(d.runs, r)
 	return r.ID, nil
 }
@@ -473,7 +473,7 @@ func TestKeyExpiresOn(t *testing.T) {
 
 func TestStartClosesOpenRuns(t *testing.T) {
 	h := newHarness(t, conn("a"))
-	_, _ = h.db.StartRun(bg, "a")
+	_, _ = h.db.StartRun(bg, "a", "")
 	h.runSchedulerOnce(t)
 	if len(h.db.closed) != 1 || h.db.closed[0] != "interrupted by a restart" {
 		t.Errorf("CloseOpenRuns calls: %v", h.db.closed)

@@ -120,6 +120,16 @@ func (a *app) engine(ctx context.Context) (*store.Store, *engine.Engine, error) 
 		_ = st.Close()
 		return nil, nil, err
 	}
+	// Figures cover the connections of this configuration only: what is
+	// stored for one that was removed or renamed stays, but is not counted.
+	names := make([]string, 0, len(a.cfg.Connections))
+	for _, c := range a.cfg.Connections {
+		names = append(names, c.Name)
+	}
+	if err := st.SetConnections(ctx, names); err != nil {
+		_ = st.Close()
+		return nil, nil, err
+	}
 	if role := a.cfg.Database.ReadRole; role != "" {
 		switch granted, err := st.GrantRead(ctx, role); {
 		case err != nil:

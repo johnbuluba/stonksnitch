@@ -122,6 +122,7 @@ type fakeData struct {
 	from, to      time.Time
 	base          string
 	baseUnrated   bool
+	more          bool
 }
 
 func (d *fakeData) BaseCurrency(context.Context) (string, error) {
@@ -157,9 +158,9 @@ func (d *fakeData) ValueHistory(_ context.Context, from, to time.Time) ([]store.
 	d.from, d.to = from, to
 	return []store.ValueRow{}, nil
 }
-func (d *fakeData) Transactions(_ context.Context, f store.TransactionFilter) ([]store.TransactionRow, error) {
+func (d *fakeData) Transactions(_ context.Context, f store.TransactionFilter) ([]store.TransactionRow, bool, error) {
 	d.filter = f
-	return []store.TransactionRow{{Time: "2026-12-18T15:00:00Z", Connection: "ibkr", ExternalID: "1", Type: "BUY", Copied: true}}, nil
+	return []store.TransactionRow{{Time: "2026-12-18T15:00:00Z", Connection: "ibkr", ExternalID: "1", Type: "BUY", Copied: true}}, d.more, nil
 }
 func (d *fakeData) Holdings(context.Context) ([]store.HoldingRow, error) {
 	rows := []store.HoldingRow{{Symbol: "WRLD", Name: "World ETF", AssetClass: "ETF", Brokers: "etoro, freedom24", Positions: 2, Quantity: "25", MatchedBy: "ticker",
@@ -1207,5 +1208,20 @@ func TestEmptyAndRepeatedParameters(t *testing.T) {
 	}
 	if rec := f.do("GET", "/api/v1/raw?limit=", adminToken); rec.Code != 200 {
 		t.Errorf("raw?limit=: %d", rec.Code)
+	}
+}
+
+// A list cut off at the limit must say so, in JSON and in CSV alike.
+func TestTransactionsSayThereAreMore(t *testing.T) {
+	f := newFixture(t, readToken, adminToken)
+	for _, target := range []string{"/api/v1/transactions", "/api/v1/transactions?format=csv"} {
+		f.data.more = false
+		if got := f.do("GET", target, readToken).Header().Get("X-Stonksnitch-More"); got != "" {
+			t.Errorf("%s: a complete list says more=%q", target, got)
+		}
+		f.data.more = true
+		if got := f.do("GET", target, readToken).Header().Get("X-Stonksnitch-More"); got != "true" {
+			t.Errorf("%s: a cut-off list says more=%q", target, got)
+		}
 	}
 }

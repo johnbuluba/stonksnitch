@@ -17,6 +17,9 @@ type Run struct {
 	DocumentsSeen int
 	ErrorClass    string // "" for an ok or open run
 	Error         string
+	// Fingerprint is a digest of the settings and keys the run started
+	// with; "" for a run from before it was kept.
+	Fingerprint string
 }
 
 type runRow struct {
@@ -29,6 +32,7 @@ type runRow struct {
 	DocumentsSeen int        `bun:"documents_seen"`
 	ErrorClass    string     `bun:"error_class"`
 	Error         string     `bun:"error"`
+	Fingerprint   string     `bun:"config_fingerprint"`
 }
 
 // lockClass keeps stonksnitch's advisory locks apart from anything else in
@@ -62,11 +66,12 @@ func (s *Store) LockConnection(ctx context.Context, connection string) (unlock f
 // classInternal is the class of failures that are not the broker's doing.
 const classInternal = "internal"
 
-// StartRun opens a run and returns its id.
-func (s *Store) StartRun(ctx context.Context, connection string) (int64, error) {
+// StartRun opens a run and returns its id. fingerprint is a digest of what
+// the connection is configured with, to tell later whether that changed.
+func (s *Store) StartRun(ctx context.Context, connection, fingerprint string) (int64, error) {
 	var id int64
-	err := s.db.NewRaw(`INSERT INTO runs (connection, started_at) VALUES (?, ?) RETURNING id`,
-		connection, now()).Scan(ctx, &id)
+	err := s.db.NewRaw(`INSERT INTO runs (connection, started_at, config_fingerprint) VALUES (?, ?, ?) RETURNING id`,
+		connection, now(), fingerprint).Scan(ctx, &id)
 	if err != nil {
 		return 0, fmt.Errorf("store: start run: %w", err)
 	}
@@ -102,7 +107,7 @@ func (s *Store) CloseOpenRuns(ctx context.Context, errText string) (int, error) 
 func (s *Store) LastRun(ctx context.Context, connection string) (*Run, error) {
 	var row runRow
 	err := s.db.NewRaw(`
-		SELECT id, connection, started_at, ended_at, ok, documents_new, documents_seen, error_class, error
+		SELECT id, connection, started_at, ended_at, ok, documents_new, documents_seen, error_class, error, config_fingerprint
 		FROM runs WHERE connection = ? ORDER BY id DESC LIMIT 1`, connection).Scan(ctx, &row)
 	if noRows(err) {
 		return nil, nil
@@ -113,7 +118,7 @@ func (s *Store) LastRun(ctx context.Context, connection string) (*Run, error) {
 	return &Run{
 		ID: row.ID, Connection: row.Connection, StartedAt: row.StartedAt.UTC(), EndedAt: utcPtr(row.EndedAt),
 		OK: row.OK, DocumentsNew: row.DocumentsNew, DocumentsSeen: row.DocumentsSeen,
-		ErrorClass: row.ErrorClass, Error: row.Error,
+		ErrorClass: row.ErrorClass, Error: row.Error, Fingerprint: row.Fingerprint,
 	}, nil
 }
 
@@ -153,7 +158,7 @@ func (s *Store) ConsecutiveFailures(ctx context.Context, connection string) (int
 func (s *Store) LastFinishedRun(ctx context.Context, connection string) (*Run, error) {
 	var row runRow
 	err := s.db.NewRaw(`
-		SELECT id, connection, started_at, ended_at, ok, documents_new, documents_seen, error_class, error
+		SELECT id, connection, started_at, ended_at, ok, documents_new, documents_seen, error_class, error, config_fingerprint
 		FROM runs WHERE connection = ? AND ok IS NOT NULL ORDER BY id DESC LIMIT 1`, connection).Scan(ctx, &row)
 	if noRows(err) {
 		return nil, nil
@@ -164,6 +169,6 @@ func (s *Store) LastFinishedRun(ctx context.Context, connection string) (*Run, e
 	return &Run{
 		ID: row.ID, Connection: row.Connection, StartedAt: row.StartedAt.UTC(), EndedAt: utcPtr(row.EndedAt),
 		OK: row.OK, DocumentsNew: row.DocumentsNew, DocumentsSeen: row.DocumentsSeen,
-		ErrorClass: row.ErrorClass, Error: row.Error,
+		ErrorClass: row.ErrorClass, Error: row.Error, Fingerprint: row.Fingerprint,
 	}, nil
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -130,7 +131,7 @@ func TestValueHistoryPrefersTheBrokersFigure(t *testing.T) {
 func TestTransactionsNewestFirstWithFilters(t *testing.T) {
 	s := testStore(t)
 	seed(t, s)
-	rows, err := s.Transactions(ctx, TransactionFilter{})
+	rows, _, err := s.Transactions(ctx, TransactionFilter{})
 	if err != nil || len(rows) != 2 || rows[0].ExternalID != "1" {
 		t.Fatalf("%+v, %v", rows, err)
 	}
@@ -138,13 +139,13 @@ func TestTransactionsNewestFirstWithFilters(t *testing.T) {
 	if buy.Time != "2026-12-18T15:00:00Z" || str(buy.Amount) != "-110" || str(buy.AmountBase) != "-100.00" || str(buy.Price) != "110" || buy.Fee != nil {
 		t.Errorf("buy %+v (amount %s eur %s price %s)", buy, str(buy.Amount), str(buy.AmountBase), str(buy.Price))
 	}
-	if only, _ := s.Transactions(ctx, TransactionFilter{From: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}); len(only) != 1 {
+	if only, _, _ := s.Transactions(ctx, TransactionFilter{From: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}); len(only) != 1 {
 		t.Errorf("from filter: %d", len(only))
 	}
-	if only, _ := s.Transactions(ctx, TransactionFilter{To: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), Limit: 5}); len(only) != 1 || only[0].Type != model.Deposit {
+	if only, _, _ := s.Transactions(ctx, TransactionFilter{To: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), Limit: 5}); len(only) != 1 || only[0].Type != model.Deposit {
 		t.Errorf("to filter: %+v", only)
 	}
-	if none, _ := s.Transactions(ctx, TransactionFilter{Connection: "other"}); len(none) != 0 {
+	if none, _, _ := s.Transactions(ctx, TransactionFilter{Connection: "other"}); len(none) != 0 {
 		t.Errorf("connection filter: %d", len(none))
 	}
 }
@@ -268,5 +269,107 @@ func TestBaseCurrencyWithoutRates(t *testing.T) {
 		if err := s.SetBaseCurrency(ctx, bad); err == nil {
 			t.Errorf("%q is not a currency code", bad)
 		}
+	}
+}
+
+// A connection taken out of the configuration must leave every figure: its
+// last snapshot would otherwise stay in the totals for ever. Nothing is
+// deleted, so it comes back when it is configured again.
+func TestRemovedConnectionLeavesTheFigures(t *testing.T) {
+	s := testStore(t)
+	day := seed(t, s)
+	recs := model.Records{
+		Snapshots: []model.AccountDate{{Account: "acc", Date: day}},
+		Positions: []model.Position{pos("acc", day, "ACME", "55")},
+		Cash:      []model.Cash{{Account: "acc", Date: day, Currency: "EUR", Bucket: model.BucketAvailable, Amount: dec("7")}},
+		Totals:    []model.Total{{Account: "acc", Date: day, Currency: "EUR", Broker: ndec("57"), Source: model.FromSnapshot}},
+		Transactions: []model.Transaction{
+			{Account: "acc", ExternalID: "9", Time: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC), Type: model.Deposit, Currency: "EUR", Amount: ndec("7")}},
+	}
+	if err := s.ApplyRecords(ctx, "gone", rawDoc(t, s, "gone", "seed"), 1, recs); err != nil {
+		t.Fatal(err)
+	}
+	seen := func() map[string]int {
+		t.Helper()
+		n := map[string]int{}
+		overview, err := s.Overview(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range overview {
+			if r.Connection == "gone" {
+				n["overview"]++
+			}
+		}
+		positions, _ := s.Positions(ctx, nil)
+		for _, r := range positions {
+			if r.Connection == "gone" {
+				n["positions"]++
+			}
+		}
+		cash, _ := s.Cash(ctx, nil)
+		for _, r := range cash {
+			if r.Connection == "gone" {
+				n["cash"]++
+			}
+		}
+		history, _ := s.ValueHistory(ctx, date(2026, 12, 1), date(2026, 12, 31))
+		for _, r := range history {
+			if r.Connection == "gone" {
+				n["history"]++
+			}
+		}
+		txs, _, _ := s.Transactions(ctx, TransactionFilter{})
+		for _, r := range txs {
+			if r.Connection == "gone" {
+				n["transactions"]++
+			}
+		}
+		holdings, _ := s.Holdings(ctx)
+		for _, r := range holdings {
+			if strings.Contains(r.Brokers, "gone") {
+				n["holdings"]++
+			}
+		}
+		return n
+	}
+	if err := s.SetConnections(ctx, []string{"c", "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := seen(); n["overview"] != 1 || n["positions"] != 1 || n["cash"] != 1 || n["history"] != 1 || n["transactions"] != 1 || n["holdings"] != 1 {
+		t.Fatalf("configured, it must be everywhere: %v", n)
+	}
+	if err := s.SetConnections(ctx, []string{"c"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := seen(); len(n) != 0 {
+		t.Errorf("removed from the configuration, it is still in: %v", n)
+	}
+	if rest, _ := s.Overview(ctx, nil); len(rest) != 2 {
+		t.Errorf("the configured connection lost rows: %d", len(rest))
+	}
+	if err := s.SetConnections(ctx, []string{"c", "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := seen(); n["overview"] != 1 || n["transactions"] != 1 {
+		t.Errorf("configured again, its stored figures must be back: %v", n)
+	}
+}
+
+// One answer holds at most Limit rows; the caller must learn that there
+// are more, or a cut-off list looks complete.
+func TestTransactionsSayWhenThereAreMore(t *testing.T) {
+	s := testStore(t)
+	seed(t, s)
+	rows, more, err := s.Transactions(ctx, TransactionFilter{Limit: 1})
+	if err != nil || len(rows) != 1 || !more {
+		t.Errorf("limit 1 of 2: %d rows, more %v, %v", len(rows), more, err)
+	}
+	rows, more, err = s.Transactions(ctx, TransactionFilter{Limit: 2})
+	if err != nil || len(rows) != 2 || more {
+		t.Errorf("limit 2 of 2: %d rows, more %v, %v", len(rows), more, err)
+	}
+	if _, more, _ = s.Transactions(ctx, TransactionFilter{}); more {
+		t.Error("without a limit there is never more")
 	}
 }

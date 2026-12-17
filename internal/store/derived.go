@@ -359,7 +359,7 @@ func (s *Store) LatestRateDay(ctx context.Context) (time.Time, error) {
 
 // readable is what a read-only role may see: the normalised data, never the
 // raw broker answers.
-var readable = []string{"portfolio_daily", "snapshot_days", "position_snapshots", "cash_snapshots", "account_totals", "transactions", "instruments", "instrument_aliases", "broker_instruments", "fx_rates", "settings"}
+var readable = []string{"portfolio_daily", "snapshot_days", "position_snapshots", "cash_snapshots", "account_totals", "transactions", "instruments", "instrument_aliases", "broker_instruments", "fx_rates", "settings", "configured_connections"}
 
 // GrantRead lets an existing database role read the normalised data, for a
 // dashboard. It reports false when the role does not exist.
@@ -427,6 +427,26 @@ func (s *Store) SetBaseCurrency(ctx context.Context, code string) error {
 		INSERT INTO settings (key, value) VALUES ('base_currency', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, code)
 	if err != nil {
 		return fmt.Errorf("store: set base currency: %w", err)
+	}
+	return nil
+}
+
+// SetConnections records which connections the configuration names. Data
+// stored under any other name stays, but is left out of every figure.
+func (s *Store) SetConnections(ctx context.Context, names []string) error {
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM configured_connections`); err != nil {
+			return err
+		}
+		for _, name := range names {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO configured_connections (name) VALUES (?) ON CONFLICT DO NOTHING`, name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("store: set connections: %w", err)
 	}
 	return nil
 }

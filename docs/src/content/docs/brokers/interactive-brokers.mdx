@@ -96,9 +96,8 @@ Restart stonksnitch. The first sync starts right away.
 - **The first sync with `opened_on` takes longer**, because the history is fetched a
   year at a time.
 - **The token expires.** When it does, the connection shows a *key problem*. Generate
-  a new token, replace the environment variable, update `key_expires_on` and restart.
-  Then [start a sync](/stonksnitch/using/api/#start-a-sync-now), or the next attempt
-  waits for a whole interval.
+  a new token, replace the environment variable, update `key_expires_on` and restart:
+  with a changed key the connection is tried again at once.
 - **Repeated failures get a token blocked** by Interactive Brokers. That is why
   stonksnitch waits a whole interval, not 30 minutes, before retrying after a key or
   settings problem.

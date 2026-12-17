@@ -60,7 +60,7 @@ func (e *Engine) pass(ctx context.Context) {
 			}
 			continue
 		}
-		due := nextDue(last, c.cfg.Interval, now)
+		due := nextDue(last, c.cfg.Interval, now, fingerprint(c.cfg))
 		if due.After(now) {
 			e.log.Debug("not due", "connection", name, "next_due", due.Format(time.RFC3339))
 			continue

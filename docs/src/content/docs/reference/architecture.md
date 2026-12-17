@@ -39,7 +39,9 @@ description: How stonksnitch is put together, for people who want to read or cha
    values in the base currency from the ECB rates (`internal/fx`) at read
    time, through the database function `to_base` that the view
    `portfolio_daily` uses too. The base currency is copied from the config
-   into the `settings` table at start. The HTTP API is described in
+   into the `settings` table at start, and the names of the configured
+   connections into `configured_connections`: what is stored for any other
+   connection is left out of every figure. The HTTP API is described in
    `api/openapi.yaml`; the routes, parameter parsing and response types
    (`api/api.gen.go`) are generated from it with oapi-codegen, and
    `internal/server/api.go` is the behaviour behind them. CSV columns still

@@ -120,6 +120,10 @@ paths:
       operationId: getTransactions
       tags: [data]
       summary: Movements, newest first; at most 10000 in one answer
+      description: >-
+        When there are more rows than the limit, the answer carries the header
+        X-Stonksnitch-More. To read on, ask again with `to` set to the day of
+        the last row received; the rows of that day come a second time.
       security: [{readToken: []}, {adminToken: []}]
       parameters:
         - {$ref: '#/components/parameters/connectionFilter'}
@@ -133,6 +137,7 @@ paths:
           headers:
             X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
             X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+            X-Stonksnitch-More: {$ref: '#/components/headers/More'}
           content:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/TransactionRow'}}
@@ -365,6 +370,9 @@ components:
       schema: {type: string}
     Rebuilding:
       description: Set to true while the data is being made again from the stored answers and is therefore incomplete.
+      schema: {type: string}
+    More:
+      description: Set to true when the limit cut the list short and older rows exist. Ask again with `to` set to the day of the last row to read on.
       schema: {type: string}
   parameters:
     format: {name: format, in: query, schema: {$ref: '#/components/schemas/Format'}, description: json unless given}

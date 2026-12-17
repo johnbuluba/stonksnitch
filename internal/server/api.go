@@ -396,11 +396,16 @@ func (s *server) GetTransactions(ctx context.Context, req api.GetTransactionsReq
 		}
 		f.Limit = min(*req.Params.Limit, maxTransactions)
 	}
-	rows, err := s.Data.Transactions(ctx, f)
+	rows, more, err := s.Data.Transactions(ctx, f)
 	if err != nil {
 		return nil, failing("reading transactions failed", err)
 	}
-	h := api.GetTransactions200ResponseHeaders(s.dataHeaders(ctx))
+	d := s.dataHeaders(ctx)
+	h := api.GetTransactions200ResponseHeaders{XStonksnitchBaseCurrency: d.XStonksnitchBaseCurrency, XStonksnitchRebuilding: d.XStonksnitchRebuilding}
+	if more {
+		yes := "true"
+		h.XStonksnitchMore = &yes
+	}
 	if file, err := asCSV(req.Params.Format, rows); err != nil || file != nil {
 		return api.GetTransactions200TextcsvCharsetUtf8Response{Body: file, Headers: h}, err
 	}

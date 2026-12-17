@@ -2849,6 +2849,7 @@ type GetTransactionsResponseObject interface {
 
 type GetTransactions200ResponseHeaders struct {
 	XStonksnitchBaseCurrency *string
+	XStonksnitchMore         *string
 	XStonksnitchRebuilding   *string
 }
 
@@ -2871,6 +2872,15 @@ func (response GetTransactions200JSONResponse) VisitGetTransactionsResponse(w ht
 				return fmt.Errorf("error styling response header X-Stonksnitch-Base-Currency: %w", err)
 			}
 			w.Header().Set("X-Stonksnitch-Base-Currency", v)
+		}
+	}
+	if response.Headers.XStonksnitchMore != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Stonksnitch-More", *response.Headers.XStonksnitchMore, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Stonksnitch-More: %w", err)
+			}
+			w.Header().Set("X-Stonksnitch-More", v)
 		}
 	}
 	if response.Headers.XStonksnitchRebuilding != nil {
@@ -2906,6 +2916,15 @@ func (response GetTransactions200TextcsvCharsetUtf8Response) VisitGetTransaction
 				return fmt.Errorf("error styling response header X-Stonksnitch-Base-Currency: %w", err)
 			}
 			w.Header().Set("X-Stonksnitch-Base-Currency", v)
+		}
+	}
+	if response.Headers.XStonksnitchMore != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Stonksnitch-More", *response.Headers.XStonksnitchMore, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Stonksnitch-More: %w", err)
+			}
+			w.Header().Set("X-Stonksnitch-More", v)
 		}
 	}
 	if response.Headers.XStonksnitchRebuilding != nil {

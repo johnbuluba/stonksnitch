@@ -39,7 +39,7 @@ func TestMigrateUpIsIdempotent(t *testing.T) {
 		t.Fatalf("second MigrateUp = %v, %v", applied, err)
 	}
 	done, pending, err := s.MigrationStatus(ctx)
-	if err != nil || len(done) != 7 || len(pending) != 0 {
+	if err != nil || len(done) != 8 || len(pending) != 0 {
 		t.Fatalf("status = %v applied, %v pending, %v", done, pending, err)
 	}
 }
@@ -48,7 +48,7 @@ func TestMigrateDownThenUp(t *testing.T) {
 	s := testStore(t)
 	want := []string{"runs", "raw_documents", "raw_sightings"}
 	rolled, err := s.MigrateDown(ctx)
-	if err != nil || len(rolled) != 7 {
+	if err != nil || len(rolled) != 8 {
 		t.Fatalf("MigrateDown = %v, %v", rolled, err)
 	}
 	have := tables(t, s)
@@ -70,7 +70,7 @@ func TestMigrateDownThenUp(t *testing.T) {
 
 func startRun(t *testing.T, s *Store, conn string) int64 {
 	t.Helper()
-	id, err := s.StartRun(ctx, conn)
+	id, err := s.StartRun(ctx, conn, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,4 +472,15 @@ func TestLockConnection(t *testing.T) {
 		t.Fatalf("lock after unlock = %v, %v", ok, err)
 	}
 	again()
+}
+
+func TestARunKeepsItsFingerprint(t *testing.T) {
+	s := testStore(t)
+	if _, err := s.StartRun(ctx, "c", "0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	last, err := s.LastRun(ctx, "c")
+	if err != nil || last == nil || last.Fingerprint != "0123456789abcdef" {
+		t.Errorf("last run %+v, %v", last, err)
+	}
 }

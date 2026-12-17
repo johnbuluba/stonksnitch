@@ -20,11 +20,15 @@ func toBase(amount, currency, day string) string {
 // baseSetting is the SQL for the code of the base currency.
 const baseSetting = `(SELECT value FROM settings WHERE key = 'base_currency')`
 
+// configured narrows a query to the connections the configuration names:
+// what is stored for a removed or renamed connection is in no figure.
+const configured = `(SELECT name FROM configured_connections)`
+
 // latestDays is a CTE: each account's latest snapshot day, on or before
 // the day asked for when one is.
 const latestDays = `days AS (
 	SELECT connection, account_id, max(day) AS day FROM snapshot_days
-	WHERE (?::date IS NULL OR day <= ?::date)
+	WHERE (?::date IS NULL OR day <= ?::date) AND connection IN ` + configured + `
 	GROUP BY connection, account_id)`
 
 func optionalDay(t *time.Time) any {
@@ -221,9 +225,10 @@ type TransactionFilter struct {
 	Limit      int
 }
 
-// Transactions returns movements, newest first.
-func (s *Store) Transactions(ctx context.Context, f TransactionFilter) ([]TransactionRow, error) {
-	where, args := []string{"true"}, []any{}
+// Transactions returns movements, newest first, and whether the limit cut
+// the list short.
+func (s *Store) Transactions(ctx context.Context, f TransactionFilter) ([]TransactionRow, bool, error) {
+	where, args := []string{"x.connection IN " + configured}, []any{}
 	if f.Connection != "" {
 		where, args = append(where, "x.connection = ?"), append(args, f.Connection)
 	}
@@ -233,9 +238,10 @@ func (s *Store) Transactions(ctx context.Context, f TransactionFilter) ([]Transa
 	if !f.To.IsZero() {
 		where, args = append(where, "x.ts < ?"), append(args, f.To.UTC())
 	}
+	// One row more than asked for is read, to know whether there are more.
 	limit := ""
 	if f.Limit > 0 {
-		limit, args = " LIMIT ?", append(args, f.Limit)
+		limit, args = " LIMIT ?", append(args, f.Limit+1)
 	}
 	rows := []TransactionRow{}
 	err := s.db.NewRaw(`
@@ -247,7 +253,11 @@ func (s *Store) Transactions(ctx context.Context, f TransactionFilter) ([]Transa
 		FROM transactions x WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY x.ts DESC, x.connection, x.account_id, x.external_id`+limit, args...).Scan(ctx, &rows)
 	if err != nil {
-		return nil, fmt.Errorf("store: transactions: %w", err)
+		return nil, false, fmt.Errorf("store: transactions: %w", err)
 	}
-	return rows, nil
+	more := f.Limit > 0 && len(rows) > f.Limit
+	if more {
+		rows = rows[:f.Limit]
+	}
+	return rows, more, nil
 }

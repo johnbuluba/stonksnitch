@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -151,5 +152,83 @@ func TestBackgroundSyncIsClaimedAtOnce(t *testing.T) {
 	}
 	if started != 1 {
 		t.Errorf("%d syncs started, want 1", started)
+	}
+}
+
+// Replacing a refused key and restarting must not leave the connection
+// waiting out its interval: a failed sync is tried again at once when the
+// connection's key or settings are no longer what that sync ran with.
+func TestChangedKeyIsTriedAtOnce(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	c := conn("a")
+	h := newHarness(t, c)
+	h.eng.now = func() time.Time { return now }
+	due := func() bool {
+		t.Helper()
+		sts, err := h.eng.Statuses(bg)
+		if err != nil || sts[0].NextDue == nil {
+			t.Fatalf("statuses: %v", err)
+		}
+		return !sts[0].NextDue.After(now)
+	}
+	h.db.addRun("a", now, time.Minute, false, "auth")
+	last := h.db.runs[len(h.db.runs)-1]
+
+	if due() {
+		t.Error("a run from before fingerprints were kept says nothing about a change: it must wait")
+	}
+	last.Fingerprint = fingerprint(c)
+	if due() {
+		t.Error("nothing changed: a refused key must wait")
+	}
+	last.Fingerprint = "0123456789abcdef"
+	if !due() {
+		t.Error("the key or settings changed since the failure: it must be tried at once")
+	}
+	ok := true
+	last.OK, last.ErrorClass = &ok, ""
+	if due() {
+		t.Error("a successful sync is not repeated because the settings changed")
+	}
+}
+
+func TestFingerprintFollowsWhatASyncRunsWith(t *testing.T) {
+	base := conn("a")
+	base.Settings = map[string]string{"query_id": "1", "key_expires_on": "2027-01-01"}
+	same := conn("a")
+	same.Settings = map[string]string{"key_expires_on": "2028-06-30", "query_id": "1"}
+	if fingerprint(base) != fingerprint(same) {
+		t.Error("the note of when a key expires is not what a sync runs with")
+	}
+	key := conn("a")
+	key.Settings = map[string]string{"query_id": "1"}
+	key.Secrets = map[string]string{"token": "anothersecrettoken"}
+	setting := conn("a")
+	setting.Settings = map[string]string{"query_id": "2"}
+	for name, other := range map[string]string{"key": fingerprint(key), "setting": fingerprint(setting)} {
+		if other == fingerprint(base) {
+			t.Errorf("a changed %s must change the fingerprint", name)
+		}
+	}
+	// A value moved from one name to the next is a change too.
+	moved := conn("a")
+	moved.Settings = map[string]string{"query_id": "1"}
+	moved.Secrets = map[string]string{"toke": "nsupersecrettoken"}
+	if fingerprint(moved) == fingerprint(base) {
+		t.Error("names and values must not run into each other")
+	}
+	if fp := fingerprint(base); len(fp) != 16 || strings.Contains(fp, "supersecrettoken") {
+		t.Errorf("fingerprint %q", fp)
+	}
+}
+
+func TestARunRecordsWhatItRanWith(t *testing.T) {
+	c := conn("a")
+	h := newHarness(t, c)
+	if err := h.eng.Sync(bg, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if last, _ := h.db.LastRun(bg, "a"); last == nil || last.Fingerprint != fingerprint(c) {
+		t.Errorf("last run %+v", last)
 	}
 }

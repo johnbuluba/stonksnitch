@@ -45,7 +45,8 @@ a private Git repository gives you a history you can diff.
 
 Two things to know when you write one:
 
-- **Transactions are capped at 10,000 rows per answer.** Ask per month or per year
-  with `from` and `to`, or page as described under
+- **Transactions are capped at 10,000 rows per answer**, and a cut-off answer says so
+  in the header `X-Stonksnitch-More`. Ask per month or per year with `from` and `to`,
+  or page as described under
   [API](/stonksnitch/using/api/#transactions-are-capped-at-10000-per-answer).
 - **Value history defaults to the last 365 days.** Give `from` for more.

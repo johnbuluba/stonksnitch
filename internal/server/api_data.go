@@ -25,7 +25,7 @@ type Data interface {
 	Positions(ctx context.Context, asOf *time.Time) ([]store.PositionRow, error)
 	Cash(ctx context.Context, asOf *time.Time) ([]store.CashRow, error)
 	ValueHistory(ctx context.Context, from, to time.Time) ([]store.ValueRow, error)
-	Transactions(ctx context.Context, f store.TransactionFilter) ([]store.TransactionRow, error)
+	Transactions(ctx context.Context, f store.TransactionFilter) ([]store.TransactionRow, bool, error)
 	NormaliseStats(ctx context.Context) (map[string]store.NormaliseStat, error)
 	Rebuilding(ctx context.Context) (bool, error)
 	Holdings(ctx context.Context) ([]store.HoldingRow, error)

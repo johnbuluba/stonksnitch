@@ -30,8 +30,9 @@ connections:
 
 :::caution
 Choose the name once. Everything stored is filed under it, so a renamed connection
-starts again as a new one, while the figures stored under the old name stay in the
-overview: the account would be counted twice.
+starts again as a new, empty one: its history is read again from the broker as far
+back as the broker gives it, and files you uploaded (eToro's statement) have to be
+uploaded again. What is stored under the old name is kept but no longer shown.
 :::
 
 ## What each broker needs
@@ -68,6 +69,7 @@ page and `stonksnitch config check` say which variable is missing.
 
 - **Add** a connection to the file and restart the service. Its first sync starts
   right away.
-- **Remove** a connection from the file and it is no longer synced. What was already
-  stored stays in the database, and **its last figures stay in the overview and the
-  totals**: nothing is deleted for you.
+- **Remove** a connection from the file and, after a restart, it is no longer synced
+  and **no longer in any figure**: not in the overview, the totals, the history or the
+  transactions. Nothing is deleted: what was stored stays in the database and is
+  shown again if you add the connection back under the same name.

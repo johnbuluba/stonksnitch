@@ -72,5 +72,12 @@ func testStore(t *testing.T) *Store {
 	if _, err := s.MigrateUp(context.Background()); err != nil {
 		t.Fatalf("MigrateUp: %v", err)
 	}
+	// Figures only cover configured connections: these are the names the
+	// tests store data under.
+	if err := s.SetConnections(context.Background(), testConnections); err != nil {
+		t.Fatalf("SetConnections: %v", err)
+	}
 	return s
 }
+
+var testConnections = []string{"c", "a", "b", "ibkr", "etoro", "f24", "freedom24"}
