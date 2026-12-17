@@ -131,16 +131,37 @@ func (s *Store) MarkNormaliseError(ctx context.Context, rawID int64, version int
 	return nil
 }
 
-// UnnormalisedIDs returns, oldest first, the raw documents not yet handled
-// by this version of the mapping.
-func (s *Store) UnnormalisedIDs(ctx context.Context, version, limit int) ([]int64, error) {
-	var ids []int64
+// RawRef names a raw document without its content.
+type RawRef struct {
+	ID         int64  `bun:"id"`
+	Connection string `bun:"connection"`
+	Endpoint   string `bun:"endpoint"`
+}
+
+// Unnormalised returns the raw documents not yet handled by this version of
+// the mapping: instrument descriptions first, because the other documents
+// of the same sync refer to them, then oldest first.
+func (s *Store) Unnormalised(ctx context.Context, version, limit int) ([]RawRef, error) {
+	var refs []RawRef
 	err := s.db.NewRaw(`
-		SELECT r.id FROM raw_documents r
+		SELECT r.id, r.connection, r.endpoint FROM raw_documents r
 		LEFT JOIN normalised_documents n ON n.raw_id = r.id AND n.version = ?
-		WHERE n.raw_id IS NULL ORDER BY r.id LIMIT ?`, version, limit).Scan(ctx, &ids)
+		WHERE n.raw_id IS NULL ORDER BY (r.endpoint = 'instruments') DESC, r.id LIMIT ?`, version, limit).Scan(ctx, &refs)
 	if err != nil {
 		return nil, fmt.Errorf("store: unnormalised documents: %w", err)
+	}
+	return refs, nil
+}
+
+// UnnormalisedIDs returns the ids of Unnormalised, in its order.
+func (s *Store) UnnormalisedIDs(ctx context.Context, version, limit int) ([]int64, error) {
+	refs, err := s.Unnormalised(ctx, version, limit)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(refs))
+	for i, r := range refs {
+		ids[i] = r.ID
 	}
 	return ids, nil
 }
