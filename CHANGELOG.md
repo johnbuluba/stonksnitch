@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.0](https://github.com/johnbuluba/stonksnitch/compare/v0.1.0...v0.2.0) (2026-12-17)
+
+
+### Features
+
+* normalise runner and the queries behind the read API ([a0818dd](https://github.com/johnbuluba/stonksnitch/commit/a0818ddef1a51bbbfd8865c7b29be8ada47ec568))
+* read API with CSV, euro values from ECB rates, and the account overview on the status page ([c581ed3](https://github.com/johnbuluba/stonksnitch/commit/c581ed33f0d346fce3a6d20ec2facdf3edd5477d))
+* read Freedom24's second date format, keep account numbers out of metrics, document stage 1 ([0ccf124](https://github.com/johnbuluba/stonksnitch/commit/0ccf124247cad71ccf4872eaac05cb6f1f62d7a1))
+* record model and derived tables for positions, cash, totals and transactions ([94c0c31](https://github.com/johnbuluba/stonksnitch/commit/94c0c3181e801996695df0c35539c20d6a2fb94d))
+* turn eToro answers into positions, contracts, copies, cash, totals and trades ([29af91a](https://github.com/johnbuluba/stonksnitch/commit/29af91aeb170f607fa815f22fd0fdcf2bc9c8239))
+* turn IBKR and Freedom24 answers into positions, cash, totals and transactions ([7b59b37](https://github.com/johnbuluba/stonksnitch/commit/7b59b3701ba9b7546cc7c92e607592cb7a4b11c4))
+
+
+### Bug Fixes
+
+* findings of the stage 1 review ([d3753d6](https://github.com/johnbuluba/stonksnitch/commit/d3753d67cc4735a44a4f92a73dd97b3fdb823f6d))
+
 ## 0.1.0 (2026-12-17)
 
 
