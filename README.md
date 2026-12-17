@@ -34,6 +34,11 @@ eToro (its API does not have them; a statement import is planned).
 - **A check**: positions plus cash are compared with the broker's own total
   for the account. The difference is shown on the page, exported and
   available as a metric. It is normally a few hundredths of a percent.
+- **Holdings and allocation**: the same share held at two brokers is one
+  holding (tickers are matched ignoring what follows the first dot:
+  `ACME.US` and `ACME`); everything is split by kind, broker or currency.
+- **Changes**: the value against one, seven and thirty days earlier. A
+  change is left empty when no figure is close enough to that day.
 - **Transactions**: trades, currency conversions, deposits, withdrawals,
   dividends, withholding tax, fees.
 
@@ -219,10 +224,13 @@ statement file in a later stage.
 | `GET /api/v1/cash[?date=]` | read | cash balances |
 | `GET /api/v1/value-history[?from=&to=]` | read | each account's value per day; the last 365 days by default |
 | `GET /api/v1/transactions[?connection=&from=&to=&limit=]` | read | movements, newest first |
+| `GET /api/v1/holdings` | read | what you hold, merged across brokers by ticker (a contract on a share is its own row), largest first, with each holding's share |
+| `GET /api/v1/allocation[?by=asset_class\|broker\|currency]` | read | everything held, cash included, split one way |
+| `GET /api/v1/changes` | read | each account's latest value against one, seven and thirty days earlier |
 | `GET /api/v1/raw?connection=&endpoint=&limit=` | admin | stored answers, newest first, without content |
 | `GET /api/v1/raw/{id}` | admin | one stored answer, exactly as the broker sent it |
 
-Add `?format=csv` to any of the five data routes for CSV: the same rows and
+Add `?format=csv` to any of the data routes for CSV: the same rows and
 columns as the JSON, amounts as exact decimal text, an empty cell where a
 value is not known.
 

@@ -114,6 +114,9 @@ func New(d Deps) http.Handler {
 		mux.HandleFunc("GET /api/v1/cash", s.auth(read, s.cash))
 		mux.HandleFunc("GET /api/v1/value-history", s.auth(read, s.valueHistory))
 		mux.HandleFunc("GET /api/v1/transactions", s.auth(read, s.transactions))
+		mux.HandleFunc("GET /api/v1/holdings", s.auth(read, s.holdings))
+		mux.HandleFunc("GET /api/v1/allocation", s.auth(read, s.allocation))
+		mux.HandleFunc("GET /api/v1/changes", s.auth(read, s.changes))
 		mux.HandleFunc("POST /login", s.login)
 		mux.HandleFunc("POST /logout", s.logout)
 	}

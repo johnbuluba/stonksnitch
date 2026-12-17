@@ -83,6 +83,7 @@ func (f *fakeRaw) RawBytes(_ context.Context, connection string) (int64, error) 
 }
 
 type fakeData struct {
+	allocationBy  []string
 	rebuilding    bool
 	overviewCalls int
 	overview      []store.OverviewRow
@@ -115,6 +116,28 @@ func (d *fakeData) ValueHistory(_ context.Context, from, to time.Time) ([]store.
 func (d *fakeData) Transactions(_ context.Context, f store.TransactionFilter) ([]store.TransactionRow, error) {
 	d.filter = f
 	return []store.TransactionRow{{Time: "2026-12-18T15:00:00Z", Connection: "ibkr", ExternalID: "1", Type: "BUY", Copied: true}}, nil
+}
+func (d *fakeData) Holdings(context.Context) ([]store.HoldingRow, error) {
+	rows := []store.HoldingRow{{Symbol: "WRLD", Name: "World ETF", AssetClass: "ETF", Brokers: "etoro, freedom24", Positions: 2, Quantity: "25",
+		EquityEUR: sp("9000.00"), ExposureEUR: sp("9000.00"), Share: sp("0.5625")}}
+	for i := 0; i < 24; i++ {
+		rows = append(rows, store.HoldingRow{Symbol: "S" + strconv.Itoa(i), AssetClass: "STOCK", Brokers: "etoro", EquityEUR: sp("10.00"), Share: sp("0.0100")})
+	}
+	return rows, nil
+}
+func (d *fakeData) Allocation(_ context.Context, by string) ([]store.AllocationRow, error) {
+	d.allocationBy = append(d.allocationBy, by)
+	if by == "broker" {
+		return []store.AllocationRow{{Bucket: "etoro", ValueEUR: sp("16350.33"), Share: sp("0.9135")}}, nil
+	}
+	return []store.AllocationRow{{Bucket: "STOCK", ValueEUR: sp("12000.00"), Share: sp("0.6704")}, {Bucket: "CASH", ValueEUR: sp("1057.59"), Share: sp("0.0591")}}, nil
+}
+func (d *fakeData) Changes(context.Context) ([]store.ChangeRow, error) {
+	return []store.ChangeRow{
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", TotalEUR: sp("16350.33"), Change1D: sp("-150.33"), Pct1D: sp("-0.0091"), Change7D: sp("350.33")},
+		{Connection: "ibkr", Account: "U0000000", Day: "2026-12-16", TotalEUR: sp("148.52"), Change1D: sp("0.52")},
+		{Connection: "freedom24", Account: "freedom24", Day: "2026-12-17", TotalEUR: sp("1400.67")},
+	}, nil
 }
 func (d *fakeData) Rebuilding(context.Context) (bool, error) { return d.rebuilding, nil }
 func (d *fakeData) NormaliseStats(context.Context) (map[string]store.NormaliseStat, error) {
@@ -917,5 +940,47 @@ func TestScrapesDoNotRunTheOverviewEveryTime(t *testing.T) {
 	}
 	if f.data.overviewCalls != 1 {
 		t.Errorf("%d overview queries for 5 scrapes in a row", f.data.overviewCalls)
+	}
+}
+
+func TestInsightEndpoints(t *testing.T) {
+	f := newFixture(t, readToken, adminToken)
+	for _, path := range []string{"/api/v1/holdings", "/api/v1/allocation", "/api/v1/allocation?by=broker", "/api/v1/changes", "/api/v1/holdings?format=csv"} {
+		if rec := f.do("GET", path, ""); rec.Code != 401 {
+			t.Errorf("%s without a token: %d", path, rec.Code)
+		}
+		if rec := f.do("GET", path, readToken); rec.Code != 200 {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+	}
+	if rec := f.do("GET", "/api/v1/allocation?by=name", readToken); rec.Code != 400 {
+		t.Errorf("unknown dimension: %d", rec.Code)
+	}
+	if got := strings.Join(f.data.allocationBy, ","); got != "asset_class,broker" {
+		t.Errorf("dimensions asked for: %s", got)
+	}
+}
+
+func TestPageShowsChangesHoldingsAndAllocation(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
+	f.data.overview = overviewRows()
+	out := f.do("GET", "/", "").Body.String()
+	for _, hidden := range []string{"Largest holdings", "WRLD", "9,000.00", "Where it is"} {
+		if strings.Contains(out, hidden) {
+			t.Errorf("the page shows %q without a login", hidden)
+		}
+	}
+	in := getWithCookie(f, "/", cookieFor(readToken)).Body.String()
+	// 1 day: -150.33 + 0.52 = -149.81 over the two accounts that have a
+	// figure, against 16500.66 + 148.00 before: -0.90 %. 7 days: one account.
+	for _, want := range []string{"Largest holdings", "WRLD", "World ETF", "etoro, freedom24", "9,000.00", "56.3 %", `width: 56%`,
+		"and 5 smaller holdings", "Where it is", "stock", "67.0 %", "cash", "91.4 %",
+		"1 day (2 of 3 accounts)", "−149.81", "(−0.90 %)", "7 days (1 of 3 accounts)", "&#43;350.33"} {
+		if !strings.Contains(in, want) {
+			t.Errorf("logged-in page lacks %q", want)
+		}
+	}
+	if strings.Contains(in, "30 days") {
+		t.Error("a 30-day change is shown although no account has one")
 	}
 }

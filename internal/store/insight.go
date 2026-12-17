@@ -1,0 +1,136 @@
+package store
+
+import (
+	"context"
+	"fmt"
+)
+
+// HoldingRow is one thing held, across every account that holds it. The
+// same share at two brokers is one row; a contract on it is another.
+type HoldingRow struct {
+	Symbol      string  `bun:"symbol" json:"symbol"`
+	Name        string  `bun:"name" json:"name"`
+	AssetClass  string  `bun:"asset_class" json:"asset_class"`
+	Brokers     string  `bun:"brokers" json:"brokers"`
+	Positions   int     `bun:"positions" json:"positions"`
+	Quantity    string  `bun:"quantity" json:"quantity"`
+	EquityEUR   *string `bun:"equity_eur" json:"equity_eur"`
+	ExposureEUR *string `bun:"exposure_eur" json:"exposure_eur"`
+	PnLEUR      *string `bun:"pnl_eur" json:"unrealised_pnl_eur"`
+	// Share is the holding's part of all positions' equity, 0 to 1.
+	Share *string `bun:"share" json:"share"`
+}
+
+// Holdings returns the latest positions merged by ticker, largest first.
+// Brokers spell tickers differently (ACME, ACME.US): what follows the first
+// dot is left out to match them.
+func (s *Store) Holdings(ctx context.Context) ([]HoldingRow, error) {
+	rows := []HoldingRow{}
+	err := s.db.NewRaw(`WITH `+latestDays+`,
+		p AS (
+			SELECT upper(split_part(ps.symbol, '.', 1)) AS ticker, ps.name, ps.asset_class, ps.connection, ps.quantity,
+				(ps.asset_class = 'CFD') AS contract,
+				`+eur("ps.equity", "ps.currency", "ps.day")+` AS equity_eur,
+				`+eur("ps.exposure", "ps.currency", "ps.day")+` AS exposure_eur,
+				`+eur("ps.unrealised_pnl", "ps.currency", "ps.day")+` AS pnl_eur
+			FROM position_snapshots ps JOIN days d USING (connection, account_id, day))
+		SELECT ticker AS symbol, max(name) AS name, min(asset_class) AS asset_class,
+			string_agg(DISTINCT connection, ', ' ORDER BY connection) AS brokers, count(*)::int AS positions,
+			trim_scale(sum(quantity))::text AS quantity,
+			round(sum(equity_eur), 2)::text AS equity_eur, round(sum(exposure_eur), 2)::text AS exposure_eur,
+			round(sum(pnl_eur), 2)::text AS pnl_eur,
+			round(sum(equity_eur) / nullif((SELECT sum(equity_eur) FROM p), 0), 4)::text AS share
+		FROM p GROUP BY ticker, contract
+		ORDER BY sum(equity_eur) DESC NULLS LAST, ticker, contract`, nil, nil).Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: holdings: %w", err)
+	}
+	return rows, nil
+}
+
+// AllocationRow is one slice of everything held, cash included.
+type AllocationRow struct {
+	Bucket   string  `bun:"bucket" json:"bucket"`
+	ValueEUR *string `bun:"value_eur" json:"value_eur"`
+	Share    *string `bun:"share" json:"share"`
+}
+
+// allocationBy maps a dimension to the column of positions and of cash.
+var allocationBy = map[string][2]string{
+	"asset_class": {"ps.asset_class", "'CASH'"},
+	"broker":      {"ps.connection", "cs.connection"},
+	"currency":    {"ps.currency", "cs.currency"},
+}
+
+// Allocation splits the latest positions and cash by asset class, broker
+// or currency, largest first.
+func (s *Store) Allocation(ctx context.Context, by string) ([]AllocationRow, error) {
+	cols, ok := allocationBy[by]
+	if !ok {
+		return nil, fmt.Errorf("store: allocation by %q is not one of asset_class, broker, currency", by)
+	}
+	rows := []AllocationRow{}
+	err := s.db.NewRaw(`WITH `+latestDays+`,
+		x AS (
+			SELECT `+cols[0]+` AS bucket, `+eur("ps.equity", "ps.currency", "ps.day")+` AS value
+			FROM position_snapshots ps JOIN days d USING (connection, account_id, day)
+			UNION ALL
+			SELECT `+cols[1]+`, `+eur("cs.amount", "cs.currency", "cs.day")+`
+			FROM cash_snapshots cs JOIN days d USING (connection, account_id, day))
+		SELECT bucket, round(sum(value), 2)::text AS value_eur,
+			round(sum(value) / nullif((SELECT sum(value) FROM x), 0), 4)::text AS share
+		FROM x GROUP BY bucket ORDER BY sum(value) DESC NULLS LAST, bucket`, nil, nil).Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: allocation: %w", err)
+	}
+	return rows, nil
+}
+
+// ChangeRow is one account's latest value against earlier days. A change is
+// empty when there is no figure close enough to that day to compare with.
+type ChangeRow struct {
+	Connection string  `bun:"connection" json:"connection"`
+	Account    string  `bun:"account_id" json:"account"`
+	Day        string  `bun:"day" json:"as_of"`
+	TotalEUR   *string `bun:"total_eur" json:"total_eur"`
+	Change1D   *string `bun:"change_1d" json:"change_1d"`
+	Pct1D      *string `bun:"pct_1d" json:"pct_1d"`
+	Change7D   *string `bun:"change_7d" json:"change_7d"`
+	Pct7D      *string `bun:"pct_7d" json:"pct_7d"`
+	Change30D  *string `bun:"change_30d" json:"change_30d"`
+	Pct30D     *string `bun:"pct_30d" json:"pct_30d"`
+}
+
+// earlier is the SQL for an account's figure of `back` days before its
+// latest one: the latest figure on or before that day, but not more than
+// `slack` days older (a weekend for one day back, a little more further out).
+func earlier(alias string, back, slack int) string {
+	return fmt.Sprintf(`LEFT JOIN LATERAL (
+		SELECT q.total_eur FROM p q
+		WHERE q.connection = a.connection AND q.account_id = a.account_id
+		  AND q.day <= a.day - %[2]d AND q.day >= a.day - %[2]d - %[3]d
+		ORDER BY q.day DESC LIMIT 1) %[1]s ON true`, alias, back, slack)
+}
+
+// Changes returns each account's latest value and how it moved over one,
+// seven and thirty days.
+func (s *Store) Changes(ctx context.Context) ([]ChangeRow, error) {
+	change := func(alias, name string) string {
+		return fmt.Sprintf(`(cur.total_eur - %[1]s.total_eur)::text AS change_%[2]s,
+			round((cur.total_eur - %[1]s.total_eur) / nullif(%[1]s.total_eur, 0), 4)::text AS pct_%[2]s`, alias, name)
+	}
+	rows := []ChangeRow{}
+	err := s.db.NewRaw(`WITH p AS MATERIALIZED (SELECT * FROM portfolio_daily WHERE total_eur IS NOT NULL),
+		a AS (SELECT connection, account_id, max(day) AS day FROM p GROUP BY 1, 2)
+		SELECT a.connection, a.account_id, a.day::text AS day, cur.total_eur::text AS total_eur,
+			`+change("d1", "1d")+`, `+change("d7", "7d")+`, `+change("d30", "30d")+`
+		FROM a JOIN p cur ON cur.connection = a.connection AND cur.account_id = a.account_id AND cur.day = a.day
+		`+earlier("d1", 1, 4)+`
+		`+earlier("d7", 7, 4)+`
+		`+earlier("d30", 30, 7)+`
+		ORDER BY a.connection, a.account_id`).Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: changes: %w", err)
+	}
+	return rows, nil
+}

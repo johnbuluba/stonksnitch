@@ -31,6 +31,9 @@ type Data interface {
 	Transactions(ctx context.Context, f store.TransactionFilter) ([]store.TransactionRow, error)
 	NormaliseStats(ctx context.Context) (map[string]store.NormaliseStat, error)
 	Rebuilding(ctx context.Context) (bool, error)
+	Holdings(ctx context.Context) ([]store.HoldingRow, error)
+	Allocation(ctx context.Context, by string) ([]store.AllocationRow, error)
+	Changes(ctx context.Context) ([]store.ChangeRow, error)
 }
 
 // rebuildingHeader is set on data answers given while the derived data is
@@ -225,6 +228,41 @@ func (s *server) transactions(w http.ResponseWriter, r *http.Request) {
 	s.writeRows(w, r, rows)
 }
 
+func (s *server) holdings(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Data.Holdings(r.Context())
+	if err != nil {
+		s.fail(w, r, "reading holdings failed", err)
+		return
+	}
+	s.writeRows(w, r, rows)
+}
+
+func (s *server) allocation(w http.ResponseWriter, r *http.Request) {
+	by := r.URL.Query().Get("by")
+	if by == "" {
+		by = "asset_class"
+	}
+	if by != "asset_class" && by != "broker" && by != "currency" {
+		badRequest(w, "by must be asset_class, broker or currency")
+		return
+	}
+	rows, err := s.Data.Allocation(r.Context(), by)
+	if err != nil {
+		s.fail(w, r, "reading the allocation failed", err)
+		return
+	}
+	s.writeRows(w, r, rows)
+}
+
+func (s *server) changes(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Data.Changes(r.Context())
+	if err != nil {
+		s.fail(w, r, "reading changes failed", err)
+		return
+	}
+	s.writeRows(w, r, rows)
+}
+
 // ---- page login
 
 // loggedIn reports whether the browser carries a valid session.
@@ -295,6 +333,123 @@ type pageOverview struct {
 	Unpriced int
 	// Rebuilding is set while the figures are being made again.
 	Rebuilding bool
+	// Changes is how the total moved; Holdings the largest holdings, with
+	// MoreHoldings counting the rest; the two allocations split everything.
+	Changes      []pageChange
+	Holdings     []pageHolding
+	MoreHoldings int
+	ByClass      []pageSlice
+	ByBroker     []pageSlice
+}
+
+type pageChange struct{ Label, Amount, Pct, Tone string }
+
+type pageHolding struct {
+	Symbol, Name, Class, Brokers, Value, Share string
+	Width                                      int
+}
+
+type pageSlice struct {
+	Name, Value, Share string
+	Width              int
+}
+
+// topHoldings is how many holdings the page lists.
+const topHoldings = 20
+
+// percent writes a 0-to-1 share as a percentage and a bar width.
+func percent(share *string) (string, int) {
+	if share == nil {
+		return "—", 0
+	}
+	d, err := decimal.NewFromString(*share)
+	if err != nil {
+		return "—", 0
+	}
+	pct := d.Mul(decimal.NewFromInt(100))
+	width := int(pct.IntPart())
+	return pct.StringFixed(1) + " %", max(0, min(width, 100))
+}
+
+// signed writes an amount with its sign and says whether it is a gain.
+func signed(d decimal.Decimal, suffix string, places int32) (string, string) {
+	text := money(d.Abs().StringFixed(places)) + suffix
+	switch {
+	case d.IsPositive():
+		return "+" + text, "ok"
+	case d.IsNegative():
+		return "−" + text, "bad"
+	}
+	return text, "idle"
+}
+
+// insights fills the parts of the overview beyond the account table. A part
+// that cannot be read is left out; the table above it stands on its own.
+func (s *server) insights(ctx context.Context, out *pageOverview) {
+	log := logging.From(ctx)
+	if rows, err := s.Data.Changes(ctx); err != nil {
+		log.Error("status page: reading changes failed", "err", err)
+	} else {
+		for _, span := range []struct {
+			label  string
+			change func(store.ChangeRow) *string
+		}{
+			{"1 day", func(r store.ChangeRow) *string { return r.Change1D }},
+			{"7 days", func(r store.ChangeRow) *string { return r.Change7D }},
+			{"30 days", func(r store.ChangeRow) *string { return r.Change30D }},
+		} {
+			// Over the accounts that have a figure to compare with.
+			sum, before, known := decimal.Zero, decimal.Zero, 0
+			for _, r := range rows {
+				c, total := span.change(r), r.TotalEUR
+				if c == nil || total == nil {
+					continue
+				}
+				change, err1 := decimal.NewFromString(*c)
+				now, err2 := decimal.NewFromString(*total)
+				if err1 != nil || err2 != nil {
+					continue
+				}
+				sum, before, known = sum.Add(change), before.Add(now.Sub(change)), known+1
+			}
+			if known == 0 {
+				continue
+			}
+			amount, tone := signed(sum, "", 2)
+			pc := pageChange{Label: span.label, Amount: amount, Tone: tone}
+			if !before.IsZero() {
+				pc.Pct, _ = signed(sum.Div(before).Mul(decimal.NewFromInt(100)), " %", 2)
+			}
+			if known < len(rows) {
+				pc.Label += fmt.Sprintf(" (%d of %d accounts)", known, len(rows))
+			}
+			out.Changes = append(out.Changes, pc)
+		}
+	}
+	if rows, err := s.Data.Holdings(ctx); err != nil {
+		log.Error("status page: reading holdings failed", "err", err)
+	} else {
+		for i, h := range rows {
+			if i == topHoldings {
+				out.MoreHoldings = len(rows) - topHoldings
+				break
+			}
+			share, width := percent(h.Share)
+			out.Holdings = append(out.Holdings, pageHolding{Symbol: h.Symbol, Name: h.Name, Class: strings.ToLower(h.AssetClass),
+				Brokers: h.Brokers, Value: euro(h.EquityEUR), Share: share, Width: width})
+		}
+	}
+	for by, into := range map[string]*[]pageSlice{"asset_class": &out.ByClass, "broker": &out.ByBroker} {
+		rows, err := s.Data.Allocation(ctx, by)
+		if err != nil {
+			log.Error("status page: reading the allocation failed", "by", by, "err", err)
+			continue
+		}
+		for _, a := range rows {
+			share, width := percent(a.Share)
+			*into = append(*into, pageSlice{Name: strings.ToLower(a.Bucket), Value: euro(a.ValueEUR), Share: share, Width: width})
+		}
+	}
 }
 
 type pageAccount struct {
@@ -335,6 +490,7 @@ func (s *server) pageOverview(ctx context.Context) (*pageOverview, error) {
 		out.Rows = append(out.Rows, a)
 	}
 	out.Total = money(sum.StringFixed(2))
+	s.insights(ctx, out)
 	return out, nil
 }
 

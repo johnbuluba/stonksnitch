@@ -22,6 +22,13 @@
   .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); } .idle { color: var(--muted); }
   .detail { font-size: .85rem; overflow-wrap: anywhere; }
   h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+  .changes { margin: .9rem .75rem 0; }
+  .change { margin-right: 1.75rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .barcell { width: 22%; vertical-align: middle; }
+  .bar { background: var(--muted); opacity: .55; height: .55rem; border-radius: 2px; min-width: 1px; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem; }
+  @media (max-width: 48rem) { .split { grid-template-columns: 1fr; } }
+  code { font-size: .85em; }
   form { margin-top: 1.25rem; }
   form.login { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
   input, button { font: inherit; padding: .35rem .6rem; }
@@ -72,9 +79,44 @@
 <tr><td class="name">All accounts</td><td></td><td></td><td class="num name">{{.Overview.Total}}</td><td></td><td></td><td></td></tr>
 </tbody>
 </table>
+{{if .Overview.Changes}}
+<p class="changes">{{range .Overview.Changes}}<span class="change"><span class="sub">{{.Label}}</span> <span class="{{.Tone}}">{{.Amount}}{{if .Pct}} ({{.Pct}}){{end}}</span></span>{{end}}</p>
+{{end}}
 {{if .Overview.Unpriced}}<p class="sub">{{.Overview.Unpriced}} holdings are in a currency without an ECB rate and are not in the euro figures.</p>{{end}}
 {{else}}
 <p class="empty">No positions have been read yet.</p>
+{{end}}
+{{if .Overview.Holdings}}
+<h2>Largest holdings</h2>
+<table>
+<thead><tr><th>Holding</th><th>Kind</th><th>Held at</th><th>Value (EUR)</th><th colspan="2">Share of positions</th></tr></thead>
+<tbody>
+{{range .Overview.Holdings}}
+<tr>
+  <td><div class="name">{{.Symbol}}</div><div class="sub">{{.Name}}</div></td>
+  <td>{{.Class}}</td>
+  <td>{{.Brokers}}</td>
+  <td class="num">{{.Value}}</td>
+  <td class="num">{{.Share}}</td>
+  <td class="barcell"><div class="bar" style="width: {{.Width}}%"></div></td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{if .Overview.MoreHoldings}}<p class="sub">and {{.Overview.MoreHoldings}} smaller holdings; all of them are in <code>/api/v1/holdings</code>.</p>{{end}}
+{{end}}
+{{if .Overview.ByClass}}
+<h2>Where it is</h2>
+<div class="split">
+<table>
+<thead><tr><th>Kind</th><th>Value (EUR)</th><th colspan="2">Share</th></tr></thead>
+<tbody>{{range .Overview.ByClass}}<tr><td>{{.Name}}</td><td class="num">{{.Value}}</td><td class="num">{{.Share}}</td><td class="barcell"><div class="bar" style="width: {{.Width}}%"></div></td></tr>{{end}}</tbody>
+</table>
+<table>
+<thead><tr><th>Broker</th><th>Value (EUR)</th><th colspan="2">Share</th></tr></thead>
+<tbody>{{range .Overview.ByBroker}}<tr><td>{{.Name}}</td><td class="num">{{.Value}}</td><td class="num">{{.Share}}</td><td class="barcell"><div class="bar" style="width: {{.Width}}%"></div></td></tr>{{end}}</tbody>
+</table>
+</div>
 {{end}}
 <form method="post" action="/logout"><button>Log out</button></form>
 {{else if .CanLogIn}}
