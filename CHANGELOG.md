@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/johnbuluba/stonksnitch/compare/v0.15.0...v0.15.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/shopspring/decimal to v1.6.0 ([#14](https://github.com/johnbuluba/stonksnitch/issues/14)) ([634cd81](https://github.com/johnbuluba/stonksnitch/commit/634cd81fad71c1fae90d0172fd33774c5df7cac8))
+
 ## [0.15.0](https://github.com/johnbuluba/stonksnitch/compare/v0.14.1...v0.15.0) (2026-12-17)
 
 
