@@ -16,7 +16,7 @@ import (
 func New(cfg config.LogConfig, w io.Writer, secrets []string) *slog.Logger {
 	var level slog.Level
 	_ = level.UnmarshalText([]byte(cfg.Level)) // validated by config; info otherwise
-	opts := &slog.HandlerOptions{Level: level}
+	opts := &slog.HandlerOptions{Level: level, ReplaceAttr: utcTime}
 	var h slog.Handler
 	if cfg.Format == "text" {
 		h = slog.NewTextHandler(w, opts)
@@ -24,6 +24,15 @@ func New(cfg config.LogConfig, w io.Writer, secrets []string) *slog.Logger {
 		h = slog.NewJSONHandler(w, opts)
 	}
 	return slog.New(&redactingHandler{next: h, redact: NewRedactor(secrets...)})
+}
+
+// utcTime writes the time of a line in UTC, like every other time
+// stonksnitch shows.
+func utcTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
+		a.Value = slog.TimeValue(a.Value.Time().UTC())
+	}
+	return a
 }
 
 type ctxKey struct{}

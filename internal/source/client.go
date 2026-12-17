@@ -141,7 +141,7 @@ func (c *Client) resolve(r Request) (*url.URL, error) {
 // was refused, no answer arrived after the retries, or the answer was too
 // large.
 func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
-	log := logging.From(ctx).With("kind", c.kind, "method", r.Method, "host", c.base.Host)
+	log := logging.From(ctx).With("method", r.Method, "host", c.base.Host)
 	u, err := c.resolve(r)
 	if err != nil {
 		log.Error("blocked by read-only allowlist", "path", c.redact.String(r.Path))
@@ -227,6 +227,12 @@ func (c *Client) once(ctx context.Context, r Request, u *url.URL) (*Response, er
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		// net/http wraps the cause with the whole URL; the query string
+		// may hold a key, and the caller already names the request.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return nil, urlErr.Err
+		}
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()

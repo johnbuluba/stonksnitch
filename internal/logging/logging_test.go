@@ -102,3 +102,15 @@ func TestContextLogger(t *testing.T) {
 	}
 	From(context.Background()).Debug("does not panic")
 }
+
+func TestTimeIsUTC(t *testing.T) {
+	var buf bytes.Buffer
+	New(config.LogConfig{Level: "info", Format: "json"}, &buf, nil).Info("hello")
+	var m map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if ts, _ := m["time"].(string); !strings.HasSuffix(ts, "Z") {
+		t.Errorf("time %q is not UTC", ts)
+	}
+}

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -138,5 +137,3 @@ func connectionLines(c *config.Config) []string {
 	}
 	return lines
 }
-
-var errFailed = errors.New("one or more connections failed")

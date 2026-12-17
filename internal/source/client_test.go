@@ -225,8 +225,13 @@ func TestDoErrorsAreRedactedAndClassified(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	if strings.Contains(err.Error(), "supersecrettoken") || !strings.Contains(err.Error(), "***") {
-		t.Errorf("error not redacted: %v", err)
+	// The message names the request and the cause, never the URL: its
+	// query string holds the token.
+	if strings.Contains(err.Error(), "supersecrettoken") || strings.Contains(err.Error(), "t=") || strings.Contains(err.Error(), "http://") {
+		t.Errorf("error carries the URL: %v", err)
+	}
+	if !strings.Contains(err.Error(), "GET /a: ") || !strings.Contains(err.Error(), "connect") {
+		t.Errorf("error does not say what failed: %v", err)
 	}
 	if ClassOf(err) != ClassUnavailable {
 		t.Errorf("class %s, want unavailable", ClassOf(err))
@@ -259,7 +264,10 @@ func TestDoLogsWithoutQueryOrHeaders(t *testing.T) {
 			t.Errorf("log contains %s: %s", secret, out)
 		}
 	}
-	for _, want := range []string{"path=/a", "status=200", "status=429", "method=GET", "attempt=2", "kind=testkind"} {
+	if strings.Contains(out, "kind=") {
+		t.Errorf("the client adds kind, which the sync's logger already carries: %s", out)
+	}
+	for _, want := range []string{"path=/a", "status=200", "status=429", "method=GET", "attempt=2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log lacks %s: %s", want, out)
 		}

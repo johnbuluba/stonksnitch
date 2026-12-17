@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="60">
+<title>stonksnitch</title>
+<style>
+  :root { color-scheme: light dark; --ok: #1a7f37; --bad: #b42318; --warn: #9a6700; --muted: #6b7280; --line: #d0d7de; }
+  @media (prefers-color-scheme: dark) { :root { --ok: #3fb950; --bad: #f85149; --warn: #d29922; --muted: #9ca3af; --line: #30363d; } }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 68rem; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  p.tag { color: var(--muted); margin: .2rem 0 1.5rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .55rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.when { white-space: nowrap; }
+  .name { font-weight: 600; }
+  .sub { color: var(--muted); font-size: .85rem; }
+  .state { font-weight: 600; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); } .idle { color: var(--muted); }
+  .detail { font-size: .85rem; overflow-wrap: anywhere; }
+  footer { color: var(--muted); font-size: .8rem; margin-top: 1.5rem; }
+  .empty { color: var(--muted); padding: 2rem 0; }
+</style>
+</head>
+<body>
+<h1>stonksnitch</h1>
+<p class="tag">It tells on all your brokers.</p>
+{{if .Rows}}
+<table>
+<thead><tr><th>Connection</th><th>State</th><th>Last successful sync</th><th>Next sync</th><th>Stored documents</th><th>Key expires</th></tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+  <td><div class="name">{{.Name}}</div><div class="sub">{{.Broker}}</div></td>
+  <td><div class="state {{.Tone}}">{{.State}}</div>{{if .Detail}}<div class="detail">{{.Detail}}</div>{{end}}{{if .Since}}<div class="sub">{{.Since}}</div>{{end}}</td>
+  <td class="when">{{.LastOK}}</td>
+  <td class="when">{{.NextDue}}</td>
+  <td class="num">{{.Documents}}</td>
+  <td class="when">{{if .KeyDate}}<span class="{{.KeyTone}}">{{.KeyDate}}</span><div class="sub">{{.KeyIn}}</div>{{else}}<span class="idle">not set</span>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">No connections are configured yet. Add one to the configuration file and restart.</p>
+{{end}}
+<footer>stonksnitch {{.Version}} · times in UTC · as of {{.Now}}</footer>
+</body>
+</html>
