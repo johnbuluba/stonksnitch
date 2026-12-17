@@ -30,6 +30,11 @@ jobs:
   release-please:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write # start ci.yml on the release pull request's branch
+      checks: read
     outputs:
       created: ${{ steps.rp.outputs.release_created }}
       tag: ${{ steps.rp.outputs.tag_name }}
@@ -40,6 +45,26 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # The release pull request is opened with the workflow token, and such
+      # pull requests do not trigger workflows. The branch rule on main
+      # requires the go and chart checks, so start ci.yml on its branch
+      # whenever its head commit has not been checked yet.
+      - name: Run CI on the release pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh pr list --repo "$REPO" --state open --label "autorelease: pending" \
+            --json headRefName,headRefOid --jq '.[] | "\(.headRefName) \(.headRefOid)"' |
+          while read -r branch sha; do
+            checked=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=go" --jq .total_count)
+            if [ "$checked" = "0" ]; then
+              echo "starting ci on $branch ($sha)"
+              gh workflow run ci.yml --repo "$REPO" --ref "$branch"
+            else
+              echo "ci already ran on $branch ($sha)"
+            fi
+          done
 
   publish:
     needs: release-please
