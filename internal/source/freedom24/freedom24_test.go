@@ -446,3 +446,66 @@ func TestKeysNeverInError(t *testing.T) {
 		t.Errorf("keys in error: %v", err)
 	}
 }
+
+// Stage 0 exists to capture what the broker really sends: an answer in a
+// shape we do not recognise is kept, not counted as "nothing there".
+func TestUnrecognisedShapesAreStoredOnce(t *testing.T) {
+	e := setup(t)
+	e.api.answer = func(c call, _ int) (int, string) {
+		switch c.command {
+		case "getTradesHistory":
+			return 0, `{"result":{"rows":[{"id":1}]}}`
+		case "getUserCashFlows":
+			return 0, `{"data":[{"id":"a"}]}`
+		}
+		return 0, ""
+	}
+	if err := e.collect(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(e.store.Endpoints()); got != "[positions trades cashflows broker_report]" {
+		t.Errorf("stored %s", got)
+	}
+	if e.api.count("getTradesHistory") != 1 || e.api.count("getUserCashFlows") != 1 {
+		t.Errorf("paged an unrecognised answer: %d trade, %d cash requests", e.api.count("getTradesHistory"), e.api.count("getUserCashFlows"))
+	}
+}
+
+func TestCashflowsPageOnWhenTotalIsMissing(t *testing.T) {
+	e := setup(t)
+	full := `{"cashflow":[` + strings.TrimSuffix(strings.Repeat(`{"id":"a"},`, 1000), ",") + `]}`
+	e.api.answer = func(c call, n int) (int, string) {
+		if c.command != "getUserCashFlows" {
+			return 0, ""
+		}
+		if n == 0 {
+			return 0, full
+		}
+		return 0, `{"cashflow":[{"id":"last"}]}`
+	}
+	if err := e.collect(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.api.count("getUserCashFlows"); n != 2 {
+		t.Errorf("%d cash requests, want 2", n)
+	}
+}
+
+func TestSignatureIsFreshOnRetries(t *testing.T) {
+	e := setup(t)
+	tick := fixedNow
+	now = func() time.Time { tick = tick.Add(time.Minute); return tick }
+	e.api.answer = func(c call, n int) (int, string) {
+		if c.command == "getPositionJson" && n == 0 {
+			return 503, "busy"
+		}
+		return 0, ""
+	}
+	if err := e.collect(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := e.api.of("getPositionJson")
+	if len(calls) != 2 || calls[0].header.Get("X-NtApi-Timestamp") == calls[1].header.Get("X-NtApi-Timestamp") {
+		t.Errorf("timestamp reused on the retry (%d calls)", len(calls))
+	}
+}

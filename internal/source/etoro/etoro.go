@@ -156,9 +156,18 @@ func (s *session) get(ctx context.Context, path string, query url.Values) ([]byt
 	if err != nil {
 		return nil, source.Classify(source.ClassInternal, err)
 	}
+	_ = id
 	resp, err := s.client.Do(ctx, source.Request{
 		Method: http.MethodGet, Path: path, Query: query,
-		Header: http.Header{"x-api-key": {s.apiKey}, "x-user-key": {s.userKey}, "x-request-id": {id}},
+		Header: http.Header{"x-api-key": {s.apiKey}, "x-user-key": {s.userKey}},
+		// eToro wants a new request id on every call, retries included.
+		HeaderFunc: func() http.Header {
+			fresh, err := uuidV4()
+			if err != nil {
+				fresh = id
+			}
+			return http.Header{"x-request-id": {fresh}}
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -167,16 +176,46 @@ func (s *session) get(ctx context.Context, path string, query url.Values) ([]byt
 	case resp.Status == http.StatusUnauthorized || resp.Status == http.StatusForbidden:
 		return nil, source.Errorf(source.ClassAuth, "eToro refused the keys (HTTP %d)", resp.Status)
 	case resp.Status != http.StatusOK:
-		detail := resp.Body
-		if len(detail) > errorBodyLimit {
-			detail = detail[:errorBodyLimit]
-		}
 		return nil, source.Errorf(source.ClassifyStatus(resp.Status), "eToro %s: HTTP %d: %s",
-			path, resp.Status, s.redact.String(strings.TrimSpace(string(detail))))
+			path, resp.Status, s.excerpt(resp.Body))
 	case !json.Valid(resp.Body):
 		return nil, source.Errorf(source.ClassBadResponse, "eToro returned something that is not JSON (%s)", path)
 	}
+	if message := errorObject(resp.Body); message != "" {
+		return nil, source.Errorf(source.ClassBadResponse, "eToro %s: the answer is an error: %s", path, s.excerpt([]byte(message)))
+	}
 	return resp.Body, nil
+}
+
+// excerpt returns the start of a broker answer for an error message: valid
+// text, with the keys removed before it is cut so that no part of one
+// survives at the cut.
+func (s *session) excerpt(body []byte) string {
+	text := s.redact.String(strings.ToValidUTF8(string(body), "?"))
+	text = strings.TrimSpace(text)
+	if runes := []rune(text); len(runes) > errorBodyLimit {
+		text = string(runes[:errorBodyLimit]) + "…"
+	}
+	return text
+}
+
+// errorObject returns the error an answer carries when it is a JSON object
+// whose "error" or "errors" field is set, and "" otherwise. eToro can
+// answer 200 with such an object.
+func errorObject(body []byte) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"error", "errors"} {
+		raw := strings.TrimSpace(string(fields[key]))
+		switch raw {
+		case "", "null", `""`, "[]", "{}", "false":
+			continue
+		}
+		return raw
+	}
+	return ""
 }
 
 // fetch gets one document and stores it.

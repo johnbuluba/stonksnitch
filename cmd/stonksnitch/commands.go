@@ -106,6 +106,12 @@ func serveCmd(a *app) *cobra.Command {
 			if err := srv.Shutdown(shutdownCtx); err != nil {
 				a.log.Warn("requests still running at shutdown were cut off", "err", err)
 			}
+			// The syncs were told to stop with the context; give them time
+			// to record how they ended before the database is closed.
+			cancel()
+			if !eng.Wait(shutdownLimit) {
+				a.log.Warn("syncs still running at shutdown; their runs will be closed at the next start")
+			}
 			a.log.Info("stopped")
 			return failure
 		},

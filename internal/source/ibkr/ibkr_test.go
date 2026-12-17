@@ -312,3 +312,34 @@ func TestTokenNeverInError(t *testing.T) {
 		t.Errorf("token echoed by the broker reached the error: %v", err)
 	}
 }
+
+// A complete HTTP answer can still carry a cut-off statement.
+func TestTruncatedStatementIsNotStored(t *testing.T) {
+	e := setup(t)
+	statement, _ := os.ReadFile("testdata/statement.xml")
+	cut := string(statement[:len(statement)/2])
+	e.flex.get = func(int) string { return cut }
+	err := e.collect(day(2026, 12, 10))
+	if err == nil || !strings.Contains(err.Error(), "not a Flex statement") || source.ClassOf(err) != source.ClassBadResponse {
+		t.Fatalf("err %v", err)
+	}
+	if len(e.store.Docs) != 0 {
+		t.Errorf("%d documents stored", len(e.store.Docs))
+	}
+}
+
+// A backfill that failed part-way must not ask again for years it has.
+func TestBackfillSkipsStoredWindows(t *testing.T) {
+	e := setup(t)
+	yesterday := day(2026, 12, 16)
+	e.conn.Settings["opened_on"] = yesterday.AddDate(0, 0, -799).Format(time.DateOnly)
+	e.store.HasEndpoints = map[string]bool{"flex": true}
+	if err := e.collect(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	// Three windows; the first two are stored, the last one (still open:
+	// it ends yesterday and grows every day) is always fetched.
+	if len(e.flex.sends) != 1 || e.flex.sends[0].Get("td") != "20261216" {
+		t.Errorf("%d requests, want only the last window: %v", len(e.flex.sends), e.flex.sends)
+	}
+}

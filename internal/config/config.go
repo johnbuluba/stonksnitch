@@ -51,6 +51,11 @@ type Config struct {
 	// STONKSNITCH_SERVICE_HOST, STONKSNITCH_PORT and the like into every
 	// pod next to a Service called stonksnitch.
 	IgnoredEnv []string `koanf:"-"`
+
+	// Warnings are things the owner should see at start-up that do not
+	// stop the service: a token left at the placeholder, a variable that
+	// looks like a mistyped setting.
+	Warnings []string `koanf:"-"`
 }
 
 // LogConfig selects what is logged and how.
@@ -108,7 +113,8 @@ func Default() Config {
 		BaseCurrency: "EUR",
 		Log:          LogConfig{Level: "info", Format: "json"},
 		Database: DatabaseConfig{
-			MaxOpenConns:    5,
+			// Each running sync holds one session for its lock.
+			MaxOpenConns:    10,
 			MaxIdleConns:    2,
 			ConnMaxLifetime: 30 * time.Minute,
 			ConnectWait:     time.Minute,
@@ -173,6 +179,24 @@ func Load(opts Options) (*Config, error) {
 
 	sort.Strings(ignored)
 	cfg.IgnoredEnv = ignored
+	// A token still at the template's placeholder would be a token anyone
+	// can guess: it counts as not configured.
+	for _, token := range []struct {
+		key   string
+		value *string
+	}{{"api.read_token", &cfg.API.ReadToken}, {"api.admin_token", &cfg.API.AdminToken}} {
+		if *token.value == Placeholder {
+			*token.value = ""
+			cfg.Warnings = append(cfg.Warnings, token.key+" still has the placeholder value and is treated as not configured")
+		}
+	}
+	// Kubernetes' injected variables never contain a double underscore;
+	// an ignored variable that does is most likely a mistyped setting.
+	for _, name := range ignored {
+		if strings.Contains(strings.TrimPrefix(name, EnvPrefix), "__") {
+			cfg.Warnings = append(cfg.Warnings, "environment variable "+name+" names no setting and is ignored")
+		}
+	}
 	cfg.resolveSecrets(environMap(opts.Environ()))
 	if err := cfg.validate(); err != nil {
 		return nil, err

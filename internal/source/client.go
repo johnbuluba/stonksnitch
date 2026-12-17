@@ -30,6 +30,7 @@ const (
 	maxAttempts      = 4
 	firstBackoff     = 2 * time.Second
 	defaultRetry429  = time.Minute
+	maxRetryAfter    = 5 * time.Minute
 	defaultHTTPLimit = 2 * time.Minute
 )
 
@@ -57,7 +58,11 @@ type Request struct {
 	Path   string
 	Query  url.Values
 	Header http.Header
-	Body   []byte
+	// HeaderFunc, when set, is called for every attempt and its headers
+	// are added to Header: for values that must be fresh each time, such
+	// as a timestamped signature or a request id.
+	HeaderFunc func() http.Header
+	Body       []byte
 }
 
 // Response is a broker's answer, whatever its status.
@@ -205,7 +210,9 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 // retryAfter reads a Retry-After header given in seconds.
 func retryAfter(h http.Header) time.Duration {
 	if n, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After"))); err == nil && n > 0 {
-		return time.Duration(n) * time.Second
+		// A broker asking for an hour would park the sync as "running"
+		// for hours; give up sooner and let the next sync try again.
+		return min(time.Duration(n)*time.Second, maxRetryAfter)
 	}
 	return defaultRetry429
 }
@@ -221,6 +228,11 @@ func (c *Client) once(ctx context.Context, r Request, u *url.URL) (*Response, er
 	}
 	for name, values := range r.Header {
 		req.Header[http.CanonicalHeaderKey(name)] = values
+	}
+	if r.HeaderFunc != nil {
+		for name, values := range r.HeaderFunc() {
+			req.Header[http.CanonicalHeaderKey(name)] = values
+		}
 	}
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", "stonksnitch/"+Version)

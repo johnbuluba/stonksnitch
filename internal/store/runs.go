@@ -31,6 +31,34 @@ type runRow struct {
 	Error         string     `bun:"error"`
 }
 
+// lockClass keeps stonksnitch's advisory locks apart from anything else in
+// the database.
+const lockClass = 0x736e6974 // "snit"
+
+// LockConnection takes the lock that says "this connection is being
+// synced", so that two processes (the service, and a sync run by hand) never
+// sync one connection at once. ok is false when another process holds it.
+// The lock belongs to a database session of its own: it is released by
+// unlock, and by the database itself if the process dies.
+func (s *Store) LockConnection(ctx context.Context, connection string) (unlock func(), ok bool, err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: lock connection: %w", err)
+	}
+	err = conn.NewRaw(`SELECT pg_try_advisory_lock(?, hashtext(?))`, lockClass, connection).Scan(ctx, &ok)
+	if err != nil || !ok {
+		_ = conn.Close()
+		if err != nil {
+			return nil, false, fmt.Errorf("store: lock connection: %w", err)
+		}
+		return nil, false, nil
+	}
+	return func() {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(?, hashtext(?))`, lockClass, connection)
+		_ = conn.Close()
+	}, true, nil
+}
+
 // classInternal is the class of failures that are not the broker's doing.
 const classInternal = "internal"
 

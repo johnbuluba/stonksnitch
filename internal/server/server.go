@@ -9,7 +9,6 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
@@ -29,7 +28,8 @@ import (
 
 // Engine is what the server needs of the sync engine.
 type Engine interface {
-	Sync(ctx context.Context, name string) error
+	// SyncInBackground starts a sync that the engine tracks and records.
+	SyncInBackground(ctx context.Context, name string)
 	Statuses(ctx context.Context) ([]engine.Status, error)
 }
 
@@ -192,8 +192,8 @@ func requestID() string {
 // auth requires a bearer token of at least the given level.
 func (s *server) auth(level access, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		allowed := matches(token, s.AdminToken) || (level == read && matches(token, s.ReadToken))
+		token, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		allowed := isBearer && (matches(token, s.AdminToken) || (level == read && matches(token, s.ReadToken)))
 		if !allowed {
 			if flag, ok := r.Context().Value(refusedKey{}).(*bool); ok {
 				*flag = true
@@ -284,6 +284,9 @@ func describe(st engine.Status) view {
 		return view{"ok", "ok", ""}
 	}
 	detail := st.LastRun.Error
+	if st.LastRun.OK == nil {
+		detail = "the last sync did not finish: its end was never recorded"
+	}
 	switch st.ErrorClass {
 	case "auth":
 		return view{"key problem", "bad", detail}
@@ -418,7 +421,7 @@ func (s *server) connections(w http.ResponseWriter, r *http.Request) {
 		if st.LastRun != nil {
 			c.LastRun = stamp(&st.LastRun.StartedAt)
 			if st.ErrorClass != "" {
-				c.Error = st.LastRun.Error
+				c.Error = describe(st).Detail
 			}
 		}
 		if st.KeyExpiresOn != nil {
@@ -450,7 +453,7 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		case st.Problem != "":
 			problems = append(problems, healthProblem{st.Name, "not_configured", st.Problem})
 		case st.ErrorClass != "":
-			problems = append(problems, healthProblem{st.Name, st.ErrorClass, st.LastRun.Error})
+			problems = append(problems, healthProblem{st.Name, st.ErrorClass, describe(st).Detail})
 		}
 		if st.KeyExpiresOn != nil {
 			if days := keyDays(*st.KeyExpiresOn, now); days < keyWarningDays {
@@ -506,13 +509,7 @@ func (s *server) sync(w http.ResponseWriter, r *http.Request) {
 	log := logging.From(r.Context())
 	for _, name := range names {
 		log.Info("sync requested through the API", "connection", name)
-		go func() {
-			// The engine records and logs the outcome; only a sync that
-			// could not start is worth a line here.
-			if err := s.Engine.Sync(s.Background, name); errors.Is(err, engine.ErrAlreadyRunning) {
-				s.Log.Info("requested sync skipped: one is already running", "connection", name)
-			}
-		}()
+		s.Engine.SyncInBackground(s.Background, name)
 	}
 	if names == nil {
 		names = []string{}

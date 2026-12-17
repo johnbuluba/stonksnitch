@@ -65,6 +65,9 @@ func (a *app) load() error {
 	a.log = logging.New(cfg.Log, os.Stderr, cfg.SecretValues())
 	slog.SetDefault(a.log)
 	a.log.Info("starting", "version", version, "config_file", file, "connections", len(cfg.Connections))
+	for _, w := range cfg.Warnings {
+		a.log.Warn(w)
+	}
 	if len(cfg.IgnoredEnv) > 0 {
 		a.log.Debug("ignoring environment variables that name no setting", "variables", fmt.Sprint(cfg.IgnoredEnv))
 	}

@@ -44,10 +44,7 @@ func (f *fakeEngine) Statuses(context.Context) ([]engine.Status, error) {
 	return f.statuses, f.err
 }
 
-func (f *fakeEngine) Sync(_ context.Context, name string) error {
-	f.synced <- name
-	return nil
-}
+func (f *fakeEngine) SyncInBackground(_ context.Context, name string) { f.synced <- name }
 
 type fakeRaw struct {
 	pingErr error
@@ -582,5 +579,30 @@ func TestStatusesErrorIs500(t *testing.T) {
 	}
 	if rec := f.do("GET", "/", ""); rec.Code != 500 {
 		t.Errorf("page: %d", rec.Code)
+	}
+}
+
+func TestOpenRunIsShownAsFailed(t *testing.T) {
+	st := okStatus("x")
+	st.LastRun.OK, st.LastRun.EndedAt = nil, nil
+	st.ErrorClass = "internal"
+	f := newFixture(t, readToken, adminToken, st)
+	body := f.do("GET", "/", "").Body.String()
+	if !strings.Contains(body, "failed") || !strings.Contains(body, "did not finish") {
+		t.Errorf("page does not say the sync did not finish")
+	}
+	if !strings.Contains(metricsBody(f), `stonksnitch_sync_failing{class="internal",connection="x"} 1`) {
+		t.Error("no failing series for an unfinished run")
+	}
+}
+
+func TestBearerPrefixIsRequired(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("x"))
+	req := httptest.NewRequest("GET", "/api/v1/connections", nil)
+	req.Header.Set("Authorization", adminToken)
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Errorf("token without the Bearer prefix: %d", rec.Code)
 	}
 }

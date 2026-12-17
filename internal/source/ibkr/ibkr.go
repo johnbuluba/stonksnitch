@@ -137,7 +137,19 @@ func (ibkr) Collect(ctx context.Context, conn source.Connection, since time.Time
 
 	f := fetcher{client: client, token: token, redact: redact}
 	added := 0
-	for _, w := range wins {
+	for i, w := range wins {
+		// A backfill that failed part-way is retried from the start; the
+		// windows it already stored are complete and are not asked for
+		// again. The last window ends yesterday and is always read.
+		if i < len(wins)-1 {
+			stored, err := st.Has(ctx, endpoint, w.from, w.to)
+			if err != nil {
+				return err
+			}
+			if stored {
+				continue
+			}
+		}
 		statement, err := f.statement(ctx, conn.Settings["query_id"], w)
 		if err != nil {
 			return err
@@ -278,19 +290,37 @@ func (f fetcher) flexError(class source.Class, env envelope, hint string) error 
 }
 
 // rootName returns the name of an XML document's root element, or "" when
-// the bytes are not XML that starts an element.
+// the bytes are not one complete, well-formed XML document: a statement cut
+// off half-way has a root element too.
 func rootName(body []byte) string {
 	dec := xml.NewDecoder(bytes.NewReader(body))
+	root, depth, closed := "", 0, false
 	for {
 		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
 		if err != nil {
-			if err == io.EOF {
-				return ""
-			}
 			return ""
 		}
-		if start, ok := tok.(xml.StartElement); ok {
-			return start.Name.Local
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if depth == 0 {
+				if root != "" {
+					return "" // a second root element
+				}
+				root = t.Name.Local
+			}
+			depth++
+		case xml.EndElement:
+			depth--
+			if depth == 0 {
+				closed = true
+			}
 		}
 	}
+	if !closed {
+		return ""
+	}
+	return root
 }

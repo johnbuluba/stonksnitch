@@ -113,10 +113,17 @@ func (s *session) call(ctx context.Context, command string, body any) ([]byte, e
 		req.Method, req.Body = http.MethodPost, payload
 		req.Header.Set("Content-Type", "application/json")
 	}
-	timestamp := strconv.FormatInt(now().Unix(), 10)
 	req.Header.Set("X-NtApi-PublicKey", s.publicKey)
-	req.Header.Set("X-NtApi-Timestamp", timestamp)
-	req.Header.Set("X-NtApi-Sig", sign(s.privateKey, req.Body, timestamp))
+	// The broker wants a current timestamp on every request, so a retry
+	// is signed again.
+	payload := req.Body
+	req.HeaderFunc = func() http.Header {
+		timestamp := strconv.FormatInt(now().Unix(), 10)
+		return http.Header{
+			"X-NtApi-Timestamp": {timestamp},
+			"X-NtApi-Sig":       {sign(s.privateKey, payload, timestamp)},
+		}
+	}
 
 	resp, err := s.client.Do(ctx, req)
 	if err != nil {
@@ -246,6 +253,18 @@ func (s *session) trades(ctx context.Context, from string) error {
 			return source.Errorf(source.ClassBadResponse, "Freedom24 %s: unexpected answer", cmdTrades)
 		}
 		next := parsed.maxID()
+		// An answer without the documented trades section is kept once,
+		// as it is: it shows what the broker really sends.
+		unrecognised := len(parsed.Trades.Trade) == 0
+		if unrecognised && page == 0 {
+			isNew, err := s.add(ctx, "trades", body, map[string]string{"shape": "unrecognised"}, nil, nil)
+			if err != nil {
+				return err
+			}
+			logging.From(ctx).Warn("trade history answer has no trades section; stored as it is")
+			documents, added = 1, count(isNew)
+			break
+		}
 		if parsed.trades() == 0 || (page > 0 && next <= after) {
 			break
 		}
@@ -280,11 +299,23 @@ func (s *session) cashFlows(ctx context.Context, from string) error {
 			return err
 		}
 		var parsed struct {
-			Total    int               `json:"total"`
+			Total    *int              `json:"total"`
 			Cashflow []json.RawMessage `json:"cashflow"`
 		}
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(body, &fields)
 		if err := json.Unmarshal(body, &parsed); err != nil {
 			return source.Errorf(source.ClassBadResponse, "Freedom24 %s: unexpected answer", cmdCashFlows)
+		}
+		if _, has := fields["cashflow"]; !has && skip == 0 {
+			// Not the documented shape: keep it once, as it is.
+			isNew, err := s.add(ctx, "cashflows", body, map[string]string{"shape": "unrecognised"}, nil, nil)
+			if err != nil {
+				return err
+			}
+			logging.From(ctx).Warn("cash flow answer has no cashflow list; stored as it is")
+			documents, added = 1, count(isNew)
+			break
 		}
 		if len(parsed.Cashflow) > 0 {
 			isNew, err := s.add(ctx, "cashflows", body, map[string]string{"skip": strconv.Itoa(skip)}, nil, nil)
@@ -293,7 +324,12 @@ func (s *session) cashFlows(ctx context.Context, from string) error {
 			}
 			documents, added = documents+1, added+count(isNew)
 		}
-		if len(parsed.Cashflow) == 0 || skip+cashPage >= parsed.Total {
+		// Without a total, a full page means there may be more.
+		more := len(parsed.Cashflow) == cashPage
+		if parsed.Total != nil {
+			more = skip+cashPage < *parsed.Total
+		}
+		if len(parsed.Cashflow) == 0 || !more {
 			break
 		}
 	}

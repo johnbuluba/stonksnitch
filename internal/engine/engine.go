@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/johnbuluba/stonksnitch/internal/config"
 	"github.com/johnbuluba/stonksnitch/internal/logging"
@@ -28,6 +31,9 @@ type DB interface {
 	HasRaw(ctx context.Context, connection, endpoint string, periodStart, periodEnd time.Time) (bool, error)
 	RawCount(ctx context.Context, connection string) (int, error)
 	ConsecutiveFailures(ctx context.Context, connection string) (int, error)
+	// LockConnection takes the cross-process lock of a connection; ok is
+	// false when another process is syncing it.
+	LockConnection(ctx context.Context, connection string) (unlock func(), ok bool, err error)
 }
 
 var (
@@ -86,6 +92,10 @@ type Engine struct {
 
 	hooksMu sync.RWMutex
 	hooks   Hooks
+
+	// background counts the syncs started by the scheduler and through
+	// the API, so that shutdown can wait for them.
+	background sync.WaitGroup
 
 	// Replaced in tests.
 	now   func() time.Time
@@ -198,7 +208,69 @@ func (e *Engine) Sync(ctx context.Context, name string) error {
 		c.running = false
 		c.mu.Unlock()
 	}()
+	// The flag above covers this process; the lock covers another one,
+	// such as `stonksnitch sync` run by hand beside the service.
+	unlock, ok, err := e.db.LockConnection(ctx, name)
+	if err != nil {
+		e.log.Error("sync could not start", "connection", name, "err", e.redact.Error(err))
+		return e.redact.Error(err)
+	}
+	if !ok {
+		return fmt.Errorf("%w (in another process): %s", ErrAlreadyRunning, name)
+	}
+	defer unlock()
 	return e.run(ctx, c)
+}
+
+// SyncInBackground starts a sync and returns at once. The sync logs and
+// records its own outcome; Wait waits for it.
+func (e *Engine) SyncInBackground(ctx context.Context, name string) {
+	e.background.Add(1)
+	go func() {
+		defer e.background.Done()
+		if err := e.Sync(ctx, name); errors.Is(err, ErrAlreadyRunning) {
+			e.log.Info("sync skipped: one is already running", "connection", name)
+		}
+	}()
+}
+
+// Wait waits for the background syncs to end, for at most the given time,
+// and reports whether they did.
+func (e *Engine) Wait(limit time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		e.background.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(limit):
+		return false
+	}
+}
+
+// maxErrorText is how much of an error is kept with a run.
+const maxErrorText = 2000
+
+// storable turns an error message, which may hold raw broker bytes, into
+// text the database accepts and a page can show: valid UTF-8, no control
+// characters, of bounded length.
+func storable(text string) string {
+	text = strings.ToValidUTF8(text, "?")
+	text = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return ' '
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, text)
+	if runes := []rune(text); len(runes) > maxErrorText {
+		text = string(runes[:maxErrorText]) + "…"
+	}
+	return text
 }
 
 // rawStore is the source's view of the store for one run.
@@ -273,10 +345,19 @@ func (e *Engine) run(ctx context.Context, c *connection) error {
 
 	class, errText := "", ""
 	if err != nil {
-		class, errText = string(source.ClassOf(err)), err.Error()
+		class, errText = string(source.ClassOf(err)), storable(err.Error())
 	}
 	if ferr := e.db.FinishRun(record, runID, err == nil, st.added, st.seen, class, errText); ferr != nil {
-		log.Error("could not record the end of the sync", "err", e.redact.Error(ferr))
+		// Once more, without the text: an open run would otherwise be
+		// all that is left of this sync.
+		log.Warn("recording the end of the sync failed, trying again", "err", e.redact.Error(ferr))
+		fallback := ""
+		if err != nil {
+			fallback = "the error text could not be stored; see the log of run " + strconv.FormatInt(runID, 10)
+		}
+		if ferr := e.db.FinishRun(record, runID, err == nil, st.added, st.seen, class, fallback); ferr != nil {
+			log.Error("could not record the end of the sync", "err", e.redact.Error(ferr))
+		}
 	}
 	if err != nil {
 		log.Error("sync failed", "class", class, "documents_new", st.added, "documents_seen", st.seen,
@@ -328,8 +409,17 @@ func (e *Engine) Statuses(ctx context.Context) ([]Status, error) {
 		if st.ConsecutiveFailures, err = e.db.ConsecutiveFailures(ctx, name); err != nil {
 			return nil, err
 		}
-		if st.LastRun != nil && st.LastRun.OK != nil && !*st.LastRun.OK {
+		switch {
+		case st.LastRun == nil:
+		case st.LastRun.OK != nil && !*st.LastRun.OK:
 			st.ErrorClass = st.LastRun.ErrorClass
+			if st.ErrorClass == "" {
+				st.ErrorClass = string(source.ClassInternal)
+			}
+		case st.LastRun.OK == nil && !st.Running:
+			// A run that is neither finished nor running here never had
+			// its end recorded: that is a failure, not a success.
+			st.ErrorClass = string(source.ClassInternal)
 		}
 		if c.problem == "" {
 			due := nextDue(st.LastRun, c.cfg.Interval, e.now())
@@ -346,7 +436,9 @@ func nextDue(last *store.Run, interval time.Duration, now time.Time) time.Time {
 		return now
 	}
 	wait := interval
-	failed := last.OK != nil && !*last.OK
+	// A run without a recorded end counts as failed: whoever asks is not
+	// running it.
+	failed := last.OK == nil || !*last.OK
 	// A refused key or a wrong setting does not fix itself, and IBKR blocks
 	// a token after repeated failures: those wait a whole interval.
 	persistent := last.ErrorClass == string(source.ClassAuth) || last.ErrorClass == string(source.ClassConfig)

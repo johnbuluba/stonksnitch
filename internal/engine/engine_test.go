@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/johnbuluba/stonksnitch/internal/config"
 	"github.com/johnbuluba/stonksnitch/internal/logging"
@@ -23,6 +24,9 @@ type fakeDB struct {
 	docs     map[string]map[string]bool // connection -> content -> stored
 	closed   []string
 	finished []finish
+	// failFinish makes the next n FinishRun calls fail.
+	failFinish int
+	locked     map[string]bool
 }
 
 type finish struct {
@@ -42,9 +46,30 @@ func (d *fakeDB) StartRun(_ context.Context, conn string) (int64, error) {
 	return r.ID, nil
 }
 
+func (d *fakeDB) LockConnection(_ context.Context, name string) (func(), bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.locked[name] {
+		return nil, false, nil
+	}
+	if d.locked == nil {
+		d.locked = map[string]bool{}
+	}
+	d.locked[name] = true
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		delete(d.locked, name)
+	}, true, nil
+}
+
 func (d *fakeDB) FinishRun(_ context.Context, id int64, ok bool, docsNew, docsSeen int, class, errText string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.failFinish > 0 {
+		d.failFinish--
+		return errors.New("database refused the statement")
+	}
 	d.finished = append(d.finished, finish{id, ok, docsNew, docsSeen, class, errText})
 	r := d.runs[id-1]
 	now := time.Now().UTC()
@@ -456,5 +481,97 @@ func TestSyncSurvivesCancelledContextWhenRecording(t *testing.T) {
 	_ = h.eng.Sync(ctx, "a")
 	if len(h.db.finished) != 1 || h.db.finished[0].ok || h.db.finished[0].class != "unavailable" {
 		t.Errorf("finish %+v", h.db.finished)
+	}
+}
+
+// Another process holding the connection's lock means a sync is running.
+func TestSyncRespectsTheDatabaseLock(t *testing.T) {
+	h := newHarness(t, conn("a"))
+	unlock, _, _ := h.db.LockConnection(bg, "a")
+	if err := h.eng.Sync(bg, "a"); !errors.Is(err, ErrAlreadyRunning) {
+		t.Errorf("sync while another process holds the lock: %v", err)
+	}
+	if len(h.db.runs) != 0 {
+		t.Error("a run was started")
+	}
+	unlock()
+	if err := h.eng.Sync(bg, "a"); err != nil {
+		t.Errorf("sync after the lock was released: %v", err)
+	}
+	if h.db.locked["a"] {
+		t.Error("the engine did not release the lock")
+	}
+}
+
+// Broker error text is raw bytes; what is stored must be storable.
+func TestErrorTextIsMadeStorable(t *testing.T) {
+	h := newHarness(t, conn("a"))
+	onCollect(t, "a", func(context.Context, source.Connection, time.Time, source.RawStore) error {
+		return errors.New("bad \x00 byte, bad utf8 \xff, a tab\tand " + strings.Repeat("long ", 2000))
+	})
+	_ = h.eng.Sync(bg, "a")
+	text := h.db.finished[0].errText
+	if strings.ContainsAny(text, "\x00\t") || !utf8.ValidString(text) || len([]rune(text)) > 2100 {
+		t.Errorf("stored error text is not clean (%d runes): %.60q", len([]rune(text)), text)
+	}
+	if !strings.HasPrefix(text, "bad ") {
+		t.Errorf("text %.40q", text)
+	}
+}
+
+func TestFinishRunIsRetriedOnce(t *testing.T) {
+	h := newHarness(t, conn("a"))
+	h.db.failFinish = 1
+	onCollect(t, "a", func(context.Context, source.Connection, time.Time, source.RawStore) error {
+		return source.Classify(source.ClassAuth, errors.New("token expired"))
+	})
+	_ = h.eng.Sync(bg, "a")
+	if len(h.db.finished) != 1 || h.db.finished[0].ok || h.db.finished[0].class != "auth" {
+		t.Errorf("the run was not recorded on the second try: %+v", h.db.finished)
+	}
+}
+
+// A run that never got its end recorded must not read as healthy.
+func TestOpenRunThatIsNotRunningCountsAsFailed(t *testing.T) {
+	now := time.Now().UTC()
+	h := newHarness(t, conn("a"))
+	h.eng.now = func() time.Time { return now }
+	h.db.addRun("a", now, 3*time.Hour, true, "")
+	h.db.runs = append(h.db.runs, &store.Run{ID: 2, Connection: "a", StartedAt: now.Add(-40 * time.Minute)})
+	sts, err := h.eng.Statuses(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sts[0].ErrorClass != "internal" {
+		t.Errorf("error class %q, want internal", sts[0].ErrorClass)
+	}
+	if sts[0].NextDue.After(now) {
+		t.Errorf("not retried after 30 minutes: next due %v", sts[0].NextDue)
+	}
+}
+
+// Syncs started through the API are waited for at shutdown like the
+// scheduler's.
+func TestBackgroundSyncsAreWaitedFor(t *testing.T) {
+	h := newHarness(t, conn("a"))
+	ctx, cancel := context.WithCancel(bg)
+	entered := make(chan struct{})
+	onCollect(t, "a", func(ctx context.Context, _ source.Connection, _ time.Time, _ source.RawStore) error {
+		close(entered)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		return ctx.Err()
+	})
+	h.eng.SyncInBackground(ctx, "a")
+	<-entered
+	if h.eng.Wait(20 * time.Millisecond) {
+		t.Error("Wait returned true while a sync was running")
+	}
+	cancel()
+	if !h.eng.Wait(5 * time.Second) {
+		t.Fatal("Wait did not see the sync end")
+	}
+	if len(h.db.finished) != 1 || h.db.finished[0].class != "unavailable" {
+		t.Errorf("the interrupted run was not recorded: %+v", h.db.finished)
 	}
 }

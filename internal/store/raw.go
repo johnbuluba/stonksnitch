@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/uptrace/bun"
+
+	"github.com/johnbuluba/stonksnitch/internal/logging"
 )
 
 // RawDocument is one broker response or imported file, exactly as received.
@@ -91,15 +93,19 @@ func (s *Store) AddRaw(ctx context.Context, runID int64, doc RawDocument) (id in
 	}
 	at := now()
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		err := tx.NewRaw(`
+		// This one statement goes to the driver with real parameters
+		// instead of through Bun, which writes every argument into the
+		// SQL text: a statement of tens of megabytes would be copied
+		// several times over as hexadecimal.
+		err := tx.Tx.QueryRowContext(ctx, `
 			INSERT INTO raw_documents
 				(connection, endpoint, account_id, content_type, period_start, period_end, sha256, content, meta, fetched_at)
-			VALUES (?, ?, ?, ?, ?::date, ?::date, ?, ?, ?::jsonb, ?)
+			VALUES ($1, $2, $3, $4, $5::date, $6::date, $7, $8, $9::jsonb, $10)
 			ON CONFLICT (connection, endpoint, sha256) DO NOTHING
 			RETURNING id`,
 			doc.Connection, doc.Endpoint, doc.AccountID, doc.ContentType,
 			dateArg(doc.PeriodStart), dateArg(doc.PeriodEnd), sum[:], content, meta, at,
-		).Scan(ctx, &id)
+		).Scan(&id)
 		switch {
 		case err == nil:
 			isNew = true
@@ -120,6 +126,7 @@ func (s *Store) AddRaw(ctx context.Context, runID int64, doc RawDocument) (id in
 	if err != nil {
 		return 0, false, fmt.Errorf("store: add raw: %w", err)
 	}
+	logging.From(ctx).Debug("raw document", "endpoint", doc.Endpoint, "bytes", len(content), "new", isNew)
 	return id, isNew, nil
 }
 

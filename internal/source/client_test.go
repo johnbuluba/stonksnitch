@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -336,5 +337,45 @@ func TestDoDoesNotFollowRedirects(t *testing.T) {
 	}
 	if elsewhere.Load() != 0 {
 		t.Error("redirect was followed")
+	}
+}
+
+// Signatures and request ids must be fresh on every attempt.
+func TestDoBuildsHeadersPerAttempt(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("X-Attempt"))
+		if len(seen) < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer srv.Close()
+	c, _ := testClient(t, srv.URL, []Rule{{Method: "GET", Path: "/a"}}, nil)
+	n := 0
+	_, err := c.Do(ctx, Request{Method: "GET", Path: "/a", Header: http.Header{"X-Static": {"s"}},
+		HeaderFunc: func() http.Header { n++; return http.Header{"X-Attempt": {strconv.Itoa(n)}} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(seen, ",") != "1,2,3" {
+		t.Errorf("attempt headers %v, want 1,2,3", seen)
+	}
+}
+
+func TestDoCapsRetryAfter(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	defer srv.Close()
+	c, sleeps := testClient(t, srv.URL, []Rule{{Method: "GET", Path: "/a"}}, nil)
+	if _, err := c.Do(ctx, Request{Method: "GET", Path: "/a"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*sleeps) != 1 || (*sleeps)[0] != 5*time.Minute {
+		t.Errorf("sleeps %v, want [5m0s]", *sleeps)
 	}
 }

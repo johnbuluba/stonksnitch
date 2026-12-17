@@ -176,3 +176,24 @@ func TestUnknownEnvIsIgnored(t *testing.T) {
 		t.Errorf("IgnoredEnv = %v, want %v", cfg.IgnoredEnv, want)
 	}
 }
+
+// A token left at the template's placeholder must not be a working token.
+func TestPlaceholderAPITokensAreNotConfigured(t *testing.T) {
+	cfg := mustLoad(t, oneConn, dbEnv,
+		"STONKSNITCH_API__READ_TOKEN=REPLACE_ME", "STONKSNITCH_API__ADMIN_TOKEN=REPLACE_ME")
+	if cfg.API.ReadToken != "" || cfg.API.AdminToken != "" {
+		t.Errorf("placeholder tokens kept: %+v", cfg.API)
+	}
+	if len(cfg.Warnings) != 2 || !strings.Contains(cfg.Warnings[0], "api.read_token") {
+		t.Errorf("warnings %v", cfg.Warnings)
+	}
+}
+
+// A mistyped setting must be visible: Kubernetes' own variables never have
+// a double underscore, ours always do below the top level.
+func TestIgnoredEnvWithNestingIsWarned(t *testing.T) {
+	cfg := mustLoad(t, oneConn, dbEnv, "STONKSNITCH_SERVICE_HOST=10.0.0.1", "STONKSNITCH_API__ADMIN_TOKN=x")
+	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "STONKSNITCH_API__ADMIN_TOKN") {
+		t.Errorf("warnings %v", cfg.Warnings)
+	}
+}

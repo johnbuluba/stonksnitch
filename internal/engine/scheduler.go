@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"sync"
 	"time"
 )
 
@@ -25,10 +24,9 @@ func (e *Engine) Start(ctx context.Context) error {
 	}
 	e.log.Info("scheduler started", "usable_connections", len(e.Usable()), "connections", len(e.conns))
 
-	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer e.background.Wait()
 	for {
-		e.pass(ctx, &wg)
+		e.pass(ctx)
 		select {
 		case <-ctx.Done():
 			e.log.Info("scheduler stopping, waiting for running syncs")
@@ -39,7 +37,7 @@ func (e *Engine) Start(ctx context.Context) error {
 }
 
 // pass starts a sync of every connection that is due and not running.
-func (e *Engine) pass(ctx context.Context, wg *sync.WaitGroup) {
+func (e *Engine) pass(ctx context.Context) {
 	now := e.now()
 	if hook := e.currentHooks().Tick; hook != nil {
 		hook(now)
@@ -68,11 +66,6 @@ func (e *Engine) pass(ctx context.Context, wg *sync.WaitGroup) {
 			continue
 		}
 		e.log.Debug("due", "connection", name)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			// Sync logs and records its own failure.
-			_ = e.Sync(ctx, name)
-		}()
+		e.SyncInBackground(ctx, name)
 	}
 }

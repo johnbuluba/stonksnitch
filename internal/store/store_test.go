@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -410,4 +411,65 @@ func TestSanitise(t *testing.T) {
 	if got != want {
 		t.Errorf("sanitise = %q, want %q", got, want)
 	}
+}
+
+// A statement of tens of megabytes must not be copied several times over on
+// its way into the database.
+func TestAddRawLargeDocumentAllocatesLittle(t *testing.T) {
+	s := testStore(t)
+	r := startRun(t, s, "c")
+	const size = 8 << 20
+	content := bytes.Repeat([]byte{0xab}, size)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	id, isNew, err := s.AddRaw(ctx, r, doc("c", "flex", content))
+	runtime.ReadMemStats(&after)
+	if err != nil || !isNew {
+		t.Fatalf("AddRaw = %d, %v, %v", id, isNew, err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 3*size {
+		t.Errorf("storing %d MiB allocated %d MiB", size>>20, allocated>>20)
+	}
+	got, err := s.GetRaw(ctx, id)
+	if err != nil || !bytes.Equal(got.Content, content) {
+		t.Errorf("content did not round-trip: %v", err)
+	}
+}
+
+func TestSanitiseLongStatementIsCut(t *testing.T) {
+	long := "INSERT INTO t (a, b) VALUES ('" + strings.Repeat("secret", 4000) + "', 1)"
+	got := sanitise(long)
+	if strings.Contains(got, "secret") || len(got) > 200 {
+		t.Errorf("sanitise kept %d characters: %.80s", len(got), got)
+	}
+	if !strings.HasPrefix(got, "INSERT INTO t (a, b) VALUES (") {
+		t.Errorf("sanitise = %.80s", got)
+	}
+}
+
+// Two processes (the service, and `stonksnitch sync` run by hand) must not
+// sync one connection at the same time.
+func TestLockConnection(t *testing.T) {
+	cfg := testConfig(t)
+	a, b := openTest(t, cfg), openTest(t, cfg)
+	unlock, ok, err := a.LockConnection(ctx, "ibkr")
+	if err != nil || !ok {
+		t.Fatalf("first lock = %v, %v", ok, err)
+	}
+	if _, ok, err := b.LockConnection(ctx, "ibkr"); err != nil || ok {
+		t.Errorf("second lock of the same connection = %v, %v", ok, err)
+	}
+	other, ok, err := b.LockConnection(ctx, "etoro")
+	if err != nil || !ok {
+		t.Errorf("lock of another connection = %v, %v", ok, err)
+	} else {
+		other()
+	}
+	unlock()
+	again, ok, err := b.LockConnection(ctx, "ibkr")
+	if err != nil || !ok {
+		t.Fatalf("lock after unlock = %v, %v", ok, err)
+	}
+	again()
 }

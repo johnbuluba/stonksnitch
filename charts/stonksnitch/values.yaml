@@ -70,13 +70,15 @@ podAnnotations: {}
 # -- Pod labels.
 podLabels: {}
 
-# -- Container resources.
+# -- Container resources. The service normally uses a few tens of MiB; the
+# limit leaves room for one large broker statement (they are read whole, up
+# to 64 MiB) while it is checked and stored.
 resources:
   requests:
     cpu: 20m
     memory: 64Mi
   limits:
-    memory: 256Mi
+    memory: 512Mi
 
 # -- Pod security context. The image runs as the non-root user 65532.
 podSecurityContext:

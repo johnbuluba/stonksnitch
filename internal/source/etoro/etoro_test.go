@@ -398,3 +398,61 @@ func TestOnlyGET(t *testing.T) {
 		t.Errorf("%d requests reached the server", len(e.api.calls))
 	}
 }
+
+// eToro can answer 200 with an error object.
+func TestErrorObjectWith200IsNotStored(t *testing.T) {
+	for _, body := range []string{`{"error":"Unauthorized","message":"bad key"}`, `{"errors":[{"code":"X"}]}`} {
+		e := setup(t)
+		e.api.answer = func(c call, _ int) (int, string) {
+			if c.path == pathPortfolio {
+				return 200, body
+			}
+			return 0, ""
+		}
+		err := e.collect(time.Time{})
+		if err == nil || source.ClassOf(err) != source.ClassBadResponse || !strings.Contains(err.Error(), "eToro") {
+			t.Errorf("%s: err %v", body, err)
+		}
+		if len(e.store.Docs) != 0 {
+			t.Errorf("%s: %d documents stored", body, len(e.store.Docs))
+		}
+	}
+	// "error": null beside real content is not an error.
+	e := setup(t)
+	e.api.answer = func(c call, _ int) (int, string) {
+		if c.path == pathPortfolio {
+			return 200, `{"error":null,"clientPortfolio":{"positions":[]}}`
+		}
+		return 0, ""
+	}
+	if err := e.collect(time.Time{}); err != nil {
+		t.Errorf("null error field failed the run: %v", err)
+	}
+}
+
+func TestErrorBodyIsRedactedBeforeItIsCut(t *testing.T) {
+	e := setup(t)
+	// The key starts before byte 200 of the body and ends after it.
+	e.api.answer = func(call, int) (int, string) { return 400, strings.Repeat("x", 190) + apiKey + " tail" }
+	err := e.collect(time.Time{})
+	if err == nil || strings.Contains(err.Error(), apiKey[:8]) {
+		t.Errorf("part of the key in the error: %v", err)
+	}
+}
+
+func TestRequestIDIsFreshOnRetries(t *testing.T) {
+	e := setup(t)
+	e.api.answer = func(c call, n int) (int, string) {
+		if c.path == pathPortfolio && n == 0 {
+			return 503, "busy"
+		}
+		return 0, ""
+	}
+	if err := e.collect(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := e.api.of(pathPortfolio)
+	if len(calls) != 2 || calls[0].header.Get("x-request-id") == calls[1].header.Get("x-request-id") {
+		t.Errorf("request id reused on the retry (%d calls)", len(calls))
+	}
+}

@@ -47,6 +47,10 @@ docker run -d --name stonksnitch -p 8080:8080 \
   ghcr.io/johnbuluba/stonksnitch:latest
 ```
 
+While the repository is private, so are the image and the chart: log in to
+`ghcr.io` with a token that may read packages, and give Kubernetes an image
+pull secret.
+
 Open <http://localhost:8080/> for the status page. The service creates its
 tables at start. It runs as a non-root user and needs no writable disk.
 
@@ -75,7 +79,7 @@ Commands:
 | Command | What it does |
 |---|---|
 | `stonksnitch serve` | the service: scheduled syncs, API, status page, metrics |
-| `stonksnitch sync [--connection NAME]` | sync once and exit |
+| `stonksnitch sync [--connection NAME]` | sync once and exit; safe beside a running service (a connection is only ever synced by one process at a time) |
 | `stonksnitch config check` | print the effective configuration with secrets masked, and each connection's state |
 | `stonksnitch migrate up \| down \| status` | database migrations (also applied by `serve` and `sync`) |
 | `stonksnitch version` | print the version |
