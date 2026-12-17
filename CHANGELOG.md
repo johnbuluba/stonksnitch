@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.10.0](https://github.com/johnbuluba/stonksnitch/compare/v0.9.0...v0.10.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* the image has no default command any more. Run it with `serve` as the argument (the Helm chart already does); the binary is at /ko-app/stonksnitch.
+
+### Build System
+
+* build the image with ko instead of a Dockerfile ([791a87a](https://github.com/johnbuluba/stonksnitch/commit/791a87a5f0ff6ca710c1249fee6cd8042b33994e))
+
 ## [0.9.0](https://github.com/johnbuluba/stonksnitch/compare/v0.8.0...v0.9.0) (2026-12-17)
 
 
