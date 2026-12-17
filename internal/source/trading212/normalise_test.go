@@ -99,14 +99,15 @@ func TestSnapshotPositionsAndCash(t *testing.T) {
 	if len(buckets) != 3 || buckets[model.BucketAvailable] != "100.5" || buckets["pies"] != "20" || buckets["reserved"] != "5" {
 		t.Errorf("cash buckets %v", buckets)
 	}
-	// The broker's totalValue is not used: its description reads as the
-	// investments alone. The total is what was read: 120+170+100.5+20+5.
+	// Both totals are kept: Trading 212's own (totalValue, which a live
+	// account showed to include the cash) and what was read:
+	// 120+170+100.5+20+5.
 	if len(recs.Totals) != 1 {
 		t.Fatalf("totals %+v", recs.Totals)
 	}
 	tot := recs.Totals[0]
 	null(t, "computed", tot.Computed, "415.5")
-	null(t, "broker", tot.Broker, "")
+	null(t, "broker", tot.Broker, "290")
 	if tot.Currency != "EUR" || tot.Source != model.FromSnapshot || tot.Account != "t212" {
 		t.Errorf("total %+v", tot)
 	}
@@ -182,7 +183,9 @@ func TestOrders(t *testing.T) {
 		"walletImpact":{"currency":"EUR","fxRate":1.08,"netValue":24.3,"taxes":[{"name":"CURRENCY_CONVERSION_FEE","quantity":-0.04,"currency":"EUR"},{"name":"FINRA_FEE","quantity":0.01,"currency":"USD"}]}}}`
 	sell := `{"order":{"id":8,"side":"SELL","ticker":"SAPd_EQ","instrument":{"currency":"EUR","isin":"DE0000000001","name":"Sap","ticker":"SAPd_EQ"}},
 		"fill":{"id":80,"filledAt":"2026-12-02T10:00:00Z","type":"TRADE","quantity":-3,"price":100,"walletImpact":{"currency":"EUR","netValue":-299.5,"taxes":[]}}}`
-	split := `{"order":{"id":9,"ticker":"ACME_US_EQ"},"fill":{"id":90,"filledAt":"2026-12-03T10:00:00Z","type":"STOCK_SPLIT","quantity":10}}`
+	// Trading 212 sends a split as a sell of the old shares and a buy of the
+	// new ones, each with a net value although no money moves.
+	split := `{"order":{"id":9,"side":"SELL","ticker":"ACME_US_EQ"},"fill":{"id":90,"filledAt":"2026-12-03T10:00:00Z","type":"STOCK_SPLIT","quantity":-10,"price":2,"walletImpact":{"currency":"EUR","netValue":104.84,"taxes":[]}}}`
 	cancelled := `{"order":{"id":10,"side":"BUY","status":"CANCELLED","ticker":"ACME_US_EQ","createdAt":"2026-12-04T10:00:00Z"}}`
 	nullFill := `{"order":{"id":11,"side":"BUY","status":"REJECTED","ticker":"ACME_US_EQ"},"fill":null}`
 	recs := norm(t, "orders", page("", buy, sell, split, cancelled, nullFill))
@@ -217,7 +220,7 @@ func TestOrders(t *testing.T) {
 	if c.Type != model.CorpAction || c.BrokerType != "STOCK_SPLIT" || c.ExternalID != "order:9:fill:90" {
 		t.Errorf("split %+v", c)
 	}
-	null(t, "split quantity", c.Quantity, "10")
+	null(t, "split quantity", c.Quantity, "-10")
 	null(t, "split amount", c.Amount, "")
 	if recs.Skipped["order without a fill"] != 2 {
 		t.Errorf("skipped %v", recs.Skipped)

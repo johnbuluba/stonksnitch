@@ -9,12 +9,11 @@ stonksnitch reads Trading 212 through its public API with an **API key** and the
 **secret** shown beside it. The API covers **Invest** and **Stocks ISA** accounts;
 CFD accounts are not available through it.
 
-<Aside type="caution" title="New, and not yet checked against a live account">
+<Aside type="note" title="New in 0.14">
 This broker was written from Trading 212's published API description, which Trading
-212 itself calls beta and which leaves some things unsaid (the sign of amounts, the
-order of history lists, whether a total includes cash). stonksnitch does not guess:
-where a field it needs is missing the sync stops with an error instead of showing a
-wrong figure. If that happens to you, please open an
+212 itself calls beta, and has been checked against one live Invest account. Where a
+field it needs is missing, the sync stops with an error instead of showing a wrong
+figure. If that happens to you, please open an
 [issue](https://github.com/johnbuluba/stonksnitch/issues) with the error text.
 </Aside>
 
@@ -93,12 +92,16 @@ Restart stonksnitch. The first sync starts right away.
 - **Values are in the account's currency**, as Trading 212 converts them. A London
   share quoted in pence is therefore shown in your account's currency, and its price is
   the value divided by the quantity.
-- **Account totals are the sum of what was read**: positions plus cash. Cash is shown
-  in up to three parts: available, inside pies, and reserved for pending orders.
+- **Account totals**: Trading 212's own total is kept beside the sum of what was read
+  (positions plus cash). Cash is shown in up to three parts: available, inside pies,
+  and reserved for pending orders.
 - **Orders that were never filled are left out.** Splits and other corporate actions
   are kept as `CORP_ACTION` with Trading 212's own label.
-- **Fees of a trade** are the sum of the charges Trading 212 lists for it in the
-  account's currency. A charge in another currency is not added.
+- **The amount of a trade is what it moved in your account, fees included.** The fee
+  is also shown on its own: the sum of the charges Trading 212 lists for the trade in
+  the account's currency. A charge in another currency is not added.
+- **A split shows as two rows**, the old shares leaving and the new ones arriving,
+  without a cash amount.
 - **Without the `metadata` permission** everything still works, but the asset class of
   each holding shows as `OTHER`. Trades of an instrument you no longer hold show as
   `OTHER` either way: only the instruments held are looked up.

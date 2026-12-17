@@ -18,7 +18,7 @@ settings. stonksnitch never asks for your password and cannot trade.
 | | Interactive Brokers | Freedom24 | eToro | Trading 212 |
 |---|---|---|---|---|
 | Positions and cash | yes | yes | yes, including CFDs and copies | yes |
-| The broker's own daily total | yes, a year back | no (the sum of what was read is used) | yes, a year back | no (the sum of what was read is used) |
+| The broker's own daily total | yes, a year back | no (the sum of what was read is used) | yes, a year back | yes, from the day it is connected |
 | Trades | yes | yes | one year by API; all with the statement | yes |
 | Dividends, deposits, withdrawals, fees | yes | yes | only with the statement | yes |
 | ISIN of each instrument | yes | yes | only with the statement | yes |

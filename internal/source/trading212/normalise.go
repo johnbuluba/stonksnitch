@@ -19,7 +19,10 @@ const (
 
 // The published description of the API does not say what sign an amount
 // carries, whether a fill's net value includes its fees, or whether
-// totalValue includes cash. So:
+// totalValue includes cash. One live account (2026-12) showed: the net
+// value is unsigned and includes the fees, a withdrawal is negative, fees
+// are negative, totalValue includes cash, a cancelled order has no fill.
+// One account is not a guarantee, so:
 //   - what must be there is required (a renamed field stops the document
 //     instead of being read as zero);
 //   - the direction of money comes from the kind of row (a buy, a
@@ -255,7 +258,15 @@ func snapshot(account string, day time.Time, body map[string]any, env source.Env
 		recs.Empty = append(recs.Empty, model.AccountDate{Account: account, Date: day})
 	}
 	if currency != "" {
-		recs.Totals = []model.Total{{Account: account, Date: day, Currency: currency, Computed: decimal.NewNullDecimal(total), Source: model.FromSnapshot}}
+		// totalValue is the whole account, cash included: a live account
+		// showed it to be the investments' value plus the cash.
+		broker, err := optional(summary, "totalValue", "account summary")
+		if err != nil {
+			return recs, err
+		}
+		recs.Totals = []model.Total{{
+			Account: account, Date: day, Currency: currency, Broker: broker, Computed: decimal.NewNullDecimal(total), Source: model.FromSnapshot,
+		}}
 	}
 	return recs, nil
 }
@@ -307,11 +318,11 @@ func order(account string, item map[string]any, env source.Env, recs *model.Reco
 	if x.Currency == "" {
 		x.Currency = ref.Currency
 	}
-	if x.Amount, err = optional(impact, "netValue", what); err != nil {
-		return err
-	}
 	if x.BrokerType != "TRADE" {
-		// A split, a spin-off, a share dividend…: kept as sent.
+		// A split, a spin-off, a share dividend…: the quantity is kept as
+		// sent. Its net value is not: a split arrives as a sale of the old
+		// shares and a purchase of the new ones, each with a value, while
+		// no money moves.
 		x.Type = model.CorpAction
 		if x.Quantity, err = optional(fill, "quantity", what); err != nil {
 			return err
@@ -324,10 +335,13 @@ func order(account string, item map[string]any, env source.Env, recs *model.Reco
 		return err
 	}
 	x.Quantity = decimal.NewNullDecimal(quantity.Abs())
-	if !x.Amount.Valid {
-		return fmt.Errorf("%s: the fill has no net value", what)
+	// The net value is what the trade moved in the account, its fees
+	// included, sent without a sign.
+	net, err := need(impact, "netValue", what)
+	if err != nil {
+		return err
 	}
-	x.Amount.Decimal = x.Amount.Decimal.Abs()
+	x.Amount = decimal.NewNullDecimal(net.Abs())
 	switch text(o, "side") {
 	case "BUY":
 		x.Type = model.Buy
