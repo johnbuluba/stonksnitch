@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/johnbuluba/stonksnitch/compare/v0.2.1...v0.3.0) (2026-12-17)
+
+
+### Features
+
+* a database view and read role for dashboards, and the last open review points ([c840df0](https://github.com/johnbuluba/stonksnitch/commit/c840df066e30843b3fa1d22e9cc092c8f46bfbe5))
+
 ## [0.2.1](https://github.com/johnbuluba/stonksnitch/compare/v0.2.0...v0.2.1) (2026-12-17)
 
 
