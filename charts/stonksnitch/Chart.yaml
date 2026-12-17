@@ -2,8 +2,8 @@ apiVersion: v2
 name: stonksnitch
 description: Read-only, self-hosted gateway to your broker accounts.
 type: application
-version: 0.14.0 # x-release-please-version
-appVersion: "0.14.0" # x-release-please-version
+version: 0.14.1 # x-release-please-version
+appVersion: "0.14.1" # x-release-please-version
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/johnbuluba/stonksnitch
 sources:

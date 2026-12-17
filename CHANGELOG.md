@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/johnbuluba/stonksnitch/compare/v0.14.0...v0.14.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* Trading 212 after a first live account ([fa63aed](https://github.com/johnbuluba/stonksnitch/commit/fa63aed7e84c77c53932d15bc0365e514a5e7722))
+
 ## [0.14.0](https://github.com/johnbuluba/stonksnitch/compare/v0.13.0...v0.14.0) (2026-12-17)
 
 
