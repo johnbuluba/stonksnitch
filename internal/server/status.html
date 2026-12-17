@@ -63,13 +63,13 @@
 {{if .Overview.Rebuilding}}<p class="warn">The figures are being rebuilt from the stored broker answers and are incomplete for a moment.</p>{{end}}
 {{if .Overview.Rows}}
 <table>
-<thead><tr><th>Account</th><th>Positions</th><th>Cash</th><th>Total (EUR)</th><th>Broker's total (EUR)</th><th>Difference</th><th>As of</th></tr></thead>
+<thead><tr><th>Account</th><th>Positions</th><th>Cash</th><th>Total ({{.Overview.Base}})</th><th>Broker's total ({{.Overview.Base}})</th><th>Difference</th><th>As of</th></tr></thead>
 <tbody>
 {{range .Overview.Rows}}
 <tr>
   <td><div class="name">{{.Connection}}</div><div class="sub">{{.Account}} · {{.Positions}} positions</div></td>
-  <td class="num">{{.PositionsEUR}}</td>
-  <td class="num">{{.CashEUR}}</td>
+  <td class="num">{{.PositionsBase}}</td>
+  <td class="num">{{.CashBase}}</td>
   <td class="num name">{{.Total}}</td>
   <td class="num">{{.Broker}}</td>
   <td class="num {{.DiffTone}}">{{.Difference}}</td>
@@ -82,21 +82,21 @@
 {{if .Overview.Changes}}
 <p class="changes">{{range .Overview.Changes}}<span class="change"><span class="sub">{{.Label}}</span> <span class="{{.Tone}}">{{.Amount}}{{if .Pct}} ({{.Pct}}){{end}}</span></span>{{end}}</p>
 {{end}}
-{{if .Overview.Unpriced}}<p class="sub">{{.Overview.Unpriced}} holdings are in a currency without an ECB rate and are not in the euro figures.</p>{{end}}
+{{if .Overview.Unpriced}}<p class="sub">{{.Overview.Unpriced}} holdings are in a currency without an ECB rate and are not in the {{.Overview.Base}} figures.</p>{{end}}
 {{else}}
 <p class="empty">No positions have been read yet.</p>
 {{end}}
 {{if .Overview.Cash}}
 <h2>Cash by currency</h2>
 <table>
-<thead><tr><th>Currency</th><th>Amount</th><th>In euro</th><th>Where</th></tr></thead>
-<tbody>{{range .Overview.Cash}}<tr><td>{{.Currency}}</td><td class="num">{{.Amount}}</td><td class="num">{{.EUR}}</td><td>{{.Where}}</td></tr>{{end}}</tbody>
+<thead><tr><th>Currency</th><th>Amount</th><th>In {{.Overview.Base}}</th><th>Where</th></tr></thead>
+<tbody>{{range .Overview.Cash}}<tr><td>{{.Currency}}</td><td class="num">{{.Amount}}</td><td class="num">{{.Base}}</td><td>{{.Where}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
 {{if .Overview.Movers}}
 <h2>Moved most in a day</h2>
 <table>
-<thead><tr><th>Holding</th><th>Held at</th><th>Change (EUR)</th><th>Price</th></tr></thead>
+<thead><tr><th>Holding</th><th>Held at</th><th>Change ({{.Overview.Base}})</th><th>Price</th></tr></thead>
 <tbody>
 {{range .Overview.Movers}}
 <tr>
@@ -113,7 +113,7 @@
 {{if .Overview.Holdings}}
 <h2>Largest holdings</h2>
 <table>
-<thead><tr><th>Holding</th><th>Kind</th><th>Held at</th><th>Value (EUR)</th><th colspan="2">Share of positions</th></tr></thead>
+<thead><tr><th>Holding</th><th>Kind</th><th>Held at</th><th>Value ({{.Overview.Base}})</th><th colspan="2">Share of positions</th></tr></thead>
 <tbody>
 {{range .Overview.Holdings}}
 <tr>
@@ -133,11 +133,11 @@
 <h2>Where it is</h2>
 <div class="split">
 <table>
-<thead><tr><th>Kind</th><th>Value (EUR)</th><th colspan="2">Share</th></tr></thead>
+<thead><tr><th>Kind</th><th>Value ({{.Overview.Base}})</th><th colspan="2">Share</th></tr></thead>
 <tbody>{{range .Overview.ByClass}}<tr><td>{{.Name}}</td><td class="num">{{.Value}}</td><td class="num">{{.Share}}</td><td class="barcell"><div class="bar" style="width: {{.Width}}%"></div></td></tr>{{end}}</tbody>
 </table>
 <table>
-<thead><tr><th>Broker</th><th>Value (EUR)</th><th colspan="2">Share</th></tr></thead>
+<thead><tr><th>Broker</th><th>Value ({{.Overview.Base}})</th><th colspan="2">Share</th></tr></thead>
 <tbody>{{range .Overview.ByBroker}}<tr><td>{{.Name}}</td><td class="num">{{.Value}}</td><td class="num">{{.Share}}</td><td class="barcell"><div class="bar" style="width: {{.Width}}%"></div></td></tr>{{end}}</tbody>
 </table>
 </div>

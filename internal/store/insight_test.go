@@ -54,8 +54,8 @@ func TestHoldingsMergeTheSameShareAcrossBrokers(t *testing.T) {
 	}
 	// Largest first: WRLD 450, ACME shares 400 (two brokers), ACME contract 50.
 	wrld, acme, cfd := rows[0], rows[1], rows[2]
-	if wrld.Symbol != "WRLD" || str(wrld.EquityEUR) != "450.00" || str(wrld.Share) != "0.5000" {
-		t.Errorf("WRLD %+v (%s, %s)", wrld, str(wrld.EquityEUR), str(wrld.Share))
+	if wrld.Symbol != "WRLD" || str(wrld.EquityBase) != "450.00" || str(wrld.Share) != "0.5000" {
+		t.Errorf("WRLD %+v (%s, %s)", wrld, str(wrld.EquityBase), str(wrld.Share))
 	}
 	if acme.ISIN != "US0000000001" || acme.Market != "US" || acme.Form != model.FormAsset || acme.MatchedBy != "ticker+market" || acme.Name != "Acme Corp" {
 		t.Errorf("ACME is identified as %+v", acme)
@@ -64,14 +64,14 @@ func TestHoldingsMergeTheSameShareAcrossBrokers(t *testing.T) {
 		t.Errorf("WRLD is identified as %+v", wrld)
 	}
 	if acme.Symbol != "ACME" || acme.AssetClass != model.Stock || acme.Brokers != "etoro, f24" || acme.Positions != 2 ||
-		str(acme.EquityEUR) != "400.00" || str(acme.PnLEUR) != "20.00" || str(acme.Share) != "0.4444" {
-		t.Errorf("ACME %+v (%s, pnl %s, share %s)", acme, str(acme.EquityEUR), str(acme.PnLEUR), str(acme.Share))
+		str(acme.EquityBase) != "400.00" || str(acme.PnLBase) != "20.00" || str(acme.Share) != "0.4444" {
+		t.Errorf("ACME %+v (%s, pnl %s, share %s)", acme, str(acme.EquityBase), str(acme.PnLBase), str(acme.Share))
 	}
 	// The contract is not the share: its own row, equity counted, exposure shown.
 	if cfd.Form != model.FormContract || cfd.ISIN != "US0000000001" {
 		t.Errorf("the contract is not a contract on the same share: %+v", cfd)
 	}
-	if cfd.Symbol != "ACME" || cfd.AssetClass != model.CFD || str(cfd.EquityEUR) != "50.00" || str(cfd.ExposureEUR) != "250.00" {
+	if cfd.Symbol != "ACME" || cfd.AssetClass != model.CFD || str(cfd.EquityBase) != "50.00" || str(cfd.ExposureBase) != "250.00" {
 		t.Errorf("contract %+v", cfd)
 	}
 }
@@ -114,10 +114,10 @@ func TestAllocationIncludesCashAndAddsUp(t *testing.T) {
 			t.Fatalf("%s: %d rows, %v", by, len(rows), err)
 		}
 		for i, r := range rows {
-			if buckets[r.Bucket] != str(r.ValueEUR) {
-				t.Errorf("%s %s = %s, want %s", by, r.Bucket, str(r.ValueEUR), buckets[r.Bucket])
+			if buckets[r.Bucket] != str(r.ValueBase) {
+				t.Errorf("%s %s = %s, want %s", by, r.Bucket, str(r.ValueBase), buckets[r.Bucket])
 			}
-			if i > 0 && str(rows[i-1].ValueEUR) < str(r.ValueEUR) && len(str(rows[i-1].ValueEUR)) <= len(str(r.ValueEUR)) {
+			if i > 0 && str(rows[i-1].ValueBase) < str(r.ValueBase) && len(str(rows[i-1].ValueBase)) <= len(str(r.ValueBase)) {
 				t.Errorf("%s: not largest first", by)
 			}
 		}
@@ -146,8 +146,8 @@ func TestChangesCompareWithEarlierDays(t *testing.T) {
 	}
 	r := rows[0]
 	// 1 day: against the 15th (latest on or before the 16th). 7 days: against the 10th. 30 days: nothing close enough.
-	if r.Day != "2026-12-17" || str(r.TotalEUR) != "1210.00" || str(r.Change1D) != "110.00" || str(r.Change7D) != "210.00" || r.Change30D != nil {
-		t.Errorf("%+v: total %s, 1d %s, 7d %s, 30d %s", r, str(r.TotalEUR), str(r.Change1D), str(r.Change7D), str(r.Change30D))
+	if r.Day != "2026-12-17" || str(r.TotalBase) != "1210.00" || str(r.Change1D) != "110.00" || str(r.Change7D) != "210.00" || r.Change30D != nil {
+		t.Errorf("%+v: total %s, 1d %s, 7d %s, 30d %s", r, str(r.TotalBase), str(r.Change1D), str(r.Change7D), str(r.Change30D))
 	}
 	if str(r.Pct1D) != "0.1000" || str(r.Pct7D) != "0.2100" {
 		t.Errorf("pct 1d %s 7d %s", str(r.Pct1D), str(r.Pct7D))
@@ -190,12 +190,12 @@ func TestMoversCompareEachPositionWithItselfEarlier(t *testing.T) {
 	acme, drop := rows[0], rows[1]
 	// The same share at two brokers moves as one holding.
 	if acme.Symbol != "ACME" || acme.Brokers != "etoro, f24" || acme.Compared != 2 || str(acme.PriceChange) != "0.1000" ||
-		str(acme.ValueChangeEUR) != "150.00" || str(acme.EquityEUR) != "1650.00" {
-		t.Errorf("ACME %+v: price %s, value %s, equity %s", acme, str(acme.PriceChange), str(acme.ValueChangeEUR), str(acme.EquityEUR))
+		str(acme.ValueChangeBase) != "150.00" || str(acme.EquityBase) != "1650.00" {
+		t.Errorf("ACME %+v: price %s, value %s, equity %s", acme, str(acme.PriceChange), str(acme.ValueChangeBase), str(acme.EquityBase))
 	}
 	// A short position gains when the price falls.
-	if drop.Symbol != "DROP" || str(drop.PriceChange) != "0.1000" || str(drop.ValueChangeEUR) != "10.00" {
-		t.Errorf("DROP %+v: price %s, value %s", drop, str(drop.PriceChange), str(drop.ValueChangeEUR))
+	if drop.Symbol != "DROP" || str(drop.PriceChange) != "0.1000" || str(drop.ValueChangeBase) != "10.00" {
+		t.Errorf("DROP %+v: price %s, value %s", drop, str(drop.PriceChange), str(drop.ValueChangeBase))
 	}
 
 	// Seven days back only one of the brokers has a snapshot.
@@ -203,8 +203,8 @@ func TestMoversCompareEachPositionWithItselfEarlier(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("7 days: %d rows, %v: %+v", len(rows), err, rows)
 	}
-	if r := rows[0]; r.Symbol != "ACME" || r.Compared != 1 || r.Positions != 2 || str(r.PriceChange) != "0.2500" || str(r.ValueChangeEUR) != "220.00" {
-		t.Errorf("7 days %+v: price %s, value %s", r, str(r.PriceChange), str(r.ValueChangeEUR))
+	if r := rows[0]; r.Symbol != "ACME" || r.Compared != 1 || r.Positions != 2 || str(r.PriceChange) != "0.2500" || str(r.ValueChangeBase) != "220.00" {
+		t.Errorf("7 days %+v: price %s, value %s", r, str(r.PriceChange), str(r.ValueChangeBase))
 	}
 	if rows, err = s.Movers(ctx, 30); err != nil || len(rows) != 0 {
 		t.Errorf("30 days: %d rows, %v", len(rows), err)

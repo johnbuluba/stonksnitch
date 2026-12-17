@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -358,7 +359,7 @@ func (s *Store) LatestRateDay(ctx context.Context) (time.Time, error) {
 
 // readable is what a read-only role may see: the normalised data, never the
 // raw broker answers.
-var readable = []string{"portfolio_daily", "snapshot_days", "position_snapshots", "cash_snapshots", "account_totals", "transactions", "instruments", "instrument_aliases", "broker_instruments", "fx_rates"}
+var readable = []string{"portfolio_daily", "snapshot_days", "position_snapshots", "cash_snapshots", "account_totals", "transactions", "instruments", "instrument_aliases", "broker_instruments", "fx_rates", "settings"}
 
 // GrantRead lets an existing database role read the normalised data, for a
 // dashboard. It reports false when the role does not exist.
@@ -405,4 +406,41 @@ func (s *Store) SetRebuilding(ctx context.Context, on bool) error {
 func (s *Store) Rebuilding(ctx context.Context) (bool, error) {
 	value, err := s.Meta(ctx, metaRebuilding)
 	return value != "", err
+}
+
+// BaseCurrency is the code of the currency totals are given in.
+func (s *Store) BaseCurrency(ctx context.Context) (string, error) {
+	var code string
+	if err := s.db.NewRaw(`SELECT `+baseSetting).Scan(ctx, &code); err != nil {
+		return "", fmt.Errorf("store: base currency: %w", err)
+	}
+	return code, nil
+}
+
+// SetBaseCurrency changes the currency totals are given in. Nothing stored
+// is in the base currency, so every figure follows at once.
+func (s *Store) SetBaseCurrency(ctx context.Context, code string) error {
+	if !currencyCode.MatchString(code) {
+		return fmt.Errorf("store: base currency %q is not a three-letter code such as EUR", code)
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO settings (key, value) VALUES ('base_currency', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, code)
+	if err != nil {
+		return fmt.Errorf("store: set base currency: %w", err)
+	}
+	return nil
+}
+
+var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
+// BaseCurrencyHasRates reports whether amounts in other currencies can be
+// valued: the base is the euro, or the ECB published a rate for it lately.
+func (s *Store) BaseCurrencyHasRates(ctx context.Context) (bool, error) {
+	var known bool
+	err := s.db.NewRaw(`SELECT `+baseSetting+` = 'EUR' OR EXISTS (
+		SELECT 1 FROM fx_rates f WHERE f.currency = `+baseSetting+` AND f.day >= current_date - 10)`).Scan(ctx, &known)
+	if err != nil {
+		return false, fmt.Errorf("store: base currency rates: %w", err)
+	}
+	return known, nil
 }

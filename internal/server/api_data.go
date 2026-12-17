@@ -36,12 +36,17 @@ type Data interface {
 	Holdings(ctx context.Context) ([]store.HoldingRow, error)
 	Allocation(ctx context.Context, by string) ([]store.AllocationRow, error)
 	Changes(ctx context.Context) ([]store.ChangeRow, error)
+	BaseCurrency(ctx context.Context) (string, error)
+	BaseCurrencyHasRates(ctx context.Context) (bool, error)
 	Movers(ctx context.Context, days int) ([]store.MoverRow, error)
 }
 
 // rebuildingHeader is set on data answers given while the derived data is
 // being made again and is therefore incomplete.
 const rebuildingHeader = "X-Stonksnitch-Rebuilding"
+
+// baseHeader names the currency the "_base" figures of an answer are in.
+const baseHeader = "X-Stonksnitch-Base-Currency"
 
 const (
 	// sessionCookie holds the token of a browser that logged in.
@@ -74,6 +79,9 @@ func dayParam(r *http.Request, name string) (*time.Time, error) {
 func (s *server) writeRows(w http.ResponseWriter, r *http.Request, rows any) {
 	if on, err := s.Data.Rebuilding(r.Context()); err == nil && on {
 		w.Header().Set(rebuildingHeader, "true")
+	}
+	if base, err := s.Data.BaseCurrency(r.Context()); err == nil {
+		w.Header().Set(baseHeader, base)
 	}
 	format := r.URL.Query().Get("format")
 	if format == "" || format == "json" {
@@ -188,24 +196,24 @@ func (s *server) cash(w http.ResponseWriter, r *http.Request) {
 
 // currencyCash is all the cash held in one currency, in that currency.
 type currencyCash struct {
-	Currency  string  `json:"currency"`
-	Amount    string  `json:"amount"`
-	AmountEUR *string `json:"amount_eur"`
-	Brokers   string  `json:"brokers"`
+	Currency   string  `json:"currency"`
+	Amount     string  `json:"amount"`
+	AmountBase *string `json:"amount_base"`
+	Brokers    string  `json:"brokers"`
 }
 
 // cashGroup is a currency's cash with where it is.
 type cashGroup struct {
 	currencyCash
-	total, eur decimal.Decimal
-	priced     bool
-	names      []string                   // the brokers, sorted
-	at         map[string]decimal.Decimal // by broker
-	copied     decimal.Decimal            // the part inside copied portfolios
+	total, base decimal.Decimal
+	priced      bool
+	names       []string                   // the brokers, sorted
+	at          map[string]decimal.Decimal // by broker
+	copied      decimal.Decimal            // the part inside copied portfolios
 }
 
 // cashByCurrency adds the cash balances up by currency, each in its own
-// currency: the largest in euro first, what has no euro value last.
+// currency: the largest in the base currency first, what has no value in it last.
 func cashByCurrency(rows []store.CashRow) []*cashGroup {
 	groups := map[string]*cashGroup{}
 	var out []*cashGroup
@@ -228,8 +236,8 @@ func cashByCurrency(rows []store.CashRow) []*cashGroup {
 		if r.CopiedFrom != "" {
 			g.copied = g.copied.Add(amount)
 		}
-		if eur, err := decimal.NewFromString(deref(r.AmountEUR)); r.AmountEUR != nil && err == nil {
-			g.eur = g.eur.Add(eur)
+		if value, err := decimal.NewFromString(deref(r.AmountBase)); r.AmountBase != nil && err == nil {
+			g.base = g.base.Add(value)
 		} else {
 			g.priced = false
 		}
@@ -238,8 +246,8 @@ func cashByCurrency(rows []store.CashRow) []*cashGroup {
 		sort.Strings(g.names)
 		g.Amount, g.Brokers = g.total.String(), strings.Join(g.names, ", ")
 		if g.priced {
-			text := g.eur.StringFixed(2)
-			g.AmountEUR = &text
+			text := g.base.StringFixed(2)
+			g.AmountBase = &text
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -247,8 +255,8 @@ func cashByCurrency(rows []store.CashRow) []*cashGroup {
 		if a.priced != b.priced {
 			return a.priced
 		}
-		if !a.eur.Equal(b.eur) {
-			return a.eur.GreaterThan(b.eur)
+		if !a.base.Equal(b.base) {
+			return a.base.GreaterThan(b.base)
 		}
 		return a.Currency < b.Currency
 	})
@@ -438,7 +446,9 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 type pageOverview struct {
 	Rows  []pageAccount
 	Total string
-	// Unpriced is set when some holdings are missing from the euro
+	// Base is the code of the currency the figures are in.
+	Base string
+	// Unpriced is set when some holdings are missing from the base
 	// figures because their currency has no ECB rate.
 	Unpriced int
 	// Rebuilding is set while the figures are being made again.
@@ -455,9 +465,9 @@ type pageOverview struct {
 	Cash []pageCash
 }
 
-// pageCash is one currency's cash: how much, what it is in euro, and at
+// pageCash is one currency's cash: how much, what it is in the base currency, and at
 // which brokers.
-type pageCash struct{ Currency, Amount, EUR, Where string }
+type pageCash struct{ Currency, Amount, Base, Where string }
 
 // plain writes an amount of any currency with two decimals.
 func plain(d decimal.Decimal) string {
@@ -538,7 +548,7 @@ func (s *server) insights(ctx context.Context, out *pageOverview) {
 			// Over the accounts that have a figure to compare with.
 			sum, before, known := decimal.Zero, decimal.Zero, 0
 			for _, r := range rows {
-				c, total := span.change(r), r.TotalEUR
+				c, total := span.change(r), r.TotalBase
 				if c == nil || total == nil {
 					continue
 				}
@@ -569,10 +579,10 @@ func (s *server) insights(ctx context.Context, out *pageOverview) {
 		// The rows come largest gain first: the gains from the top, the
 		// losses from the bottom.
 		mover := func(r store.MoverRow, sign int) (pageMover, bool) {
-			if r.ValueChangeEUR == nil {
+			if r.ValueChangeBase == nil {
 				return pageMover{}, false
 			}
-			moved, err := decimal.NewFromString(*r.ValueChangeEUR)
+			moved, err := decimal.NewFromString(*r.ValueChangeBase)
 			if err != nil || moved.Sign() != sign {
 				return pageMover{}, false
 			}
@@ -609,7 +619,7 @@ func (s *server) insights(ctx context.Context, out *pageOverview) {
 			}
 			share, width := percent(h.Share)
 			row := pageHolding{Symbol: h.Symbol, Name: h.Name, Class: strings.ToLower(h.AssetClass),
-				Brokers: h.Brokers, Value: euro(h.EquityEUR), Share: share, Width: width}
+				Brokers: h.Brokers, Value: figure(h.EquityBase), Share: share, Width: width}
 			if h.MatchedBy == "ticker" {
 				row.Note = "matched by ticker only"
 			}
@@ -642,16 +652,16 @@ func (s *server) insights(ctx context.Context, out *pageOverview) {
 		}
 		for _, a := range rows {
 			share, width := percent(a.Share)
-			*into = append(*into, pageSlice{Name: strings.ToLower(a.Bucket), Value: euro(a.ValueEUR), Share: share, Width: width})
+			*into = append(*into, pageSlice{Name: strings.ToLower(a.Bucket), Value: figure(a.ValueBase), Share: share, Width: width})
 		}
 	}
 }
 
 type pageAccount struct {
-	Connection, Account, AsOf    string
-	Positions                    int
-	PositionsEUR, CashEUR, Total string
-	Broker, Difference, DiffTone string
+	Connection, Account, AsOf      string
+	Positions                      int
+	PositionsBase, CashBase, Total string
+	Broker, Difference, DiffTone   string
 }
 
 func (s *server) pageOverview(ctx context.Context) (*pageOverview, error) {
@@ -660,18 +670,21 @@ func (s *server) pageOverview(ctx context.Context) (*pageOverview, error) {
 		return nil, err
 	}
 	out := &pageOverview{}
+	if out.Base, err = s.Data.BaseCurrency(ctx); err != nil {
+		return nil, err
+	}
 	out.Rebuilding, _ = s.Data.Rebuilding(ctx)
 	sum := decimal.Zero
 	for _, r := range rows {
 		a := pageAccount{Connection: r.Connection, Account: r.Account, AsOf: r.Day, Positions: r.Positions,
-			PositionsEUR: euro(r.PositionsEUR), CashEUR: euro(r.CashEUR), Total: euro(r.TotalEUR), Broker: "—", Difference: "—"}
-		if r.TotalEUR != nil {
-			if total, err := decimal.NewFromString(*r.TotalEUR); err == nil {
+			PositionsBase: figure(r.PositionsBase), CashBase: figure(r.CashBase), Total: figure(r.TotalBase), Broker: "—", Difference: "—"}
+		if r.TotalBase != nil {
+			if total, err := decimal.NewFromString(*r.TotalBase); err == nil {
 				sum = sum.Add(total)
 			}
 		}
-		if r.BrokerTotalEUR != nil {
-			a.Broker = money(*r.BrokerTotalEUR)
+		if r.BrokerTotalBase != nil {
+			a.Broker = money(*r.BrokerTotalBase)
 		}
 		if r.DifferenceRatio != nil {
 			ratio, _ := decimal.NewFromString(*r.DifferenceRatio)
@@ -696,7 +709,7 @@ func (s *server) pageOverview(ctx context.Context) (*pageOverview, error) {
 			for _, name := range g.names {
 				where = append(where, name+" "+plain(g.at[name]))
 			}
-			c := pageCash{Currency: g.Currency, Amount: plain(g.total), EUR: euro(g.AmountEUR), Where: strings.Join(where, " · ")}
+			c := pageCash{Currency: g.Currency, Amount: plain(g.total), Base: figure(g.AmountBase), Where: strings.Join(where, " · ")}
 			if !g.copied.IsZero() {
 				c.Where += "; of which " + plain(g.copied) + " in copied portfolios"
 			}
@@ -707,15 +720,15 @@ func (s *server) pageOverview(ctx context.Context) (*pageOverview, error) {
 	return out, nil
 }
 
-// euro writes a euro figure, or a dash when it is not known.
-func euro(text *string) string {
+// figure writes a figure in the base currency, or a dash when it is not known.
+func figure(text *string) string {
 	if text == nil {
 		return "—"
 	}
 	return money(*text)
 }
 
-// money writes a euro amount with thousands separators: 17545.51 -> 17,545.51.
+// money writes an amount with thousands separators: 17545.51 -> 17,545.51.
 func money(text string) string {
 	whole, frac, _ := strings.Cut(text, ".")
 	sign := ""

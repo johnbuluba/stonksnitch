@@ -119,7 +119,18 @@ type fakeData struct {
 	stats         map[string]store.NormaliseStat
 	filter        store.TransactionFilter
 	from, to      time.Time
+	base          string
+	baseUnrated   bool
 }
+
+func (d *fakeData) BaseCurrency(context.Context) (string, error) {
+	if d.base == "" {
+		return "EUR", nil
+	}
+	return d.base, nil
+}
+
+func (d *fakeData) BaseCurrencyHasRates(context.Context) (bool, error) { return !d.baseUnrated, nil }
 
 func sp(s string) *string { return &s }
 
@@ -130,7 +141,7 @@ func (d *fakeData) Overview(context.Context, *time.Time) ([]store.OverviewRow, e
 func (d *fakeData) Positions(context.Context, *time.Time) ([]store.PositionRow, error) {
 	return []store.PositionRow{
 		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Symbol: "ACME, Inc", Name: `He said "hi"`, AssetClass: "STOCK", Side: "long", Leverage: 1,
-			Quantity: "2.5", Price: "44.2", Currency: "USD", Equity: "110.5", Exposure: "110.5", Cost: sp("100"), EquityEUR: sp("100.45"), ExposureEUR: sp("100.45")},
+			Quantity: "2.5", Price: "44.2", Currency: "USD", Equity: "110.5", Exposure: "110.5", Cost: sp("100"), EquityBase: sp("100.45"), ExposureBase: sp("100.45")},
 		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Symbol: "COIN", AssetClass: "CRYPTO", Side: "long", Leverage: 1,
 			Quantity: "1", Price: "5", Currency: "XYZ", Equity: "5", Exposure: "5"},
 	}, nil
@@ -151,32 +162,32 @@ func (d *fakeData) Transactions(_ context.Context, f store.TransactionFilter) ([
 }
 func (d *fakeData) Holdings(context.Context) ([]store.HoldingRow, error) {
 	rows := []store.HoldingRow{{Symbol: "WRLD", Name: "World ETF", AssetClass: "ETF", Brokers: "etoro, freedom24", Positions: 2, Quantity: "25", MatchedBy: "ticker",
-		EquityEUR: sp("9000.00"), ExposureEUR: sp("9000.00"), Share: sp("0.5625")}}
+		EquityBase: sp("9000.00"), ExposureBase: sp("9000.00"), Share: sp("0.5625")}}
 	for i := 0; i < 24; i++ {
-		rows = append(rows, store.HoldingRow{Symbol: "S" + strconv.Itoa(i), AssetClass: "STOCK", Brokers: "etoro", EquityEUR: sp("10.00"), Share: sp("0.0100")})
+		rows = append(rows, store.HoldingRow{Symbol: "S" + strconv.Itoa(i), AssetClass: "STOCK", Brokers: "etoro", EquityBase: sp("10.00"), Share: sp("0.0100")})
 	}
 	return rows, nil
 }
 func (d *fakeData) Allocation(_ context.Context, by string) ([]store.AllocationRow, error) {
 	d.allocationBy = append(d.allocationBy, by)
 	if by == "broker" {
-		return []store.AllocationRow{{Bucket: "etoro", ValueEUR: sp("16350.33"), Share: sp("0.9135")}}, nil
+		return []store.AllocationRow{{Bucket: "etoro", ValueBase: sp("16350.33"), Share: sp("0.9135")}}, nil
 	}
-	return []store.AllocationRow{{Bucket: "STOCK", ValueEUR: sp("12000.00"), Share: sp("0.6704")}, {Bucket: "CASH", ValueEUR: sp("1057.59"), Share: sp("0.0591")}}, nil
+	return []store.AllocationRow{{Bucket: "STOCK", ValueBase: sp("12000.00"), Share: sp("0.6704")}, {Bucket: "CASH", ValueBase: sp("1057.59"), Share: sp("0.0591")}}, nil
 }
 func (d *fakeData) Changes(context.Context) ([]store.ChangeRow, error) {
 	return []store.ChangeRow{
-		{Connection: "etoro", Account: "trading", Day: "2026-12-17", TotalEUR: sp("16350.33"), Change1D: sp("-150.33"), Pct1D: sp("-0.0091"), Change7D: sp("350.33")},
-		{Connection: "ibkr", Account: "U0000000", Day: "2026-12-16", TotalEUR: sp("148.52"), Change1D: sp("0.52")},
-		{Connection: "freedom24", Account: "freedom24", Day: "2026-12-17", TotalEUR: sp("1400.67")},
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", TotalBase: sp("16350.33"), Change1D: sp("-150.33"), Pct1D: sp("-0.0091"), Change7D: sp("350.33")},
+		{Connection: "ibkr", Account: "U0000000", Day: "2026-12-16", TotalBase: sp("148.52"), Change1D: sp("0.52")},
+		{Connection: "freedom24", Account: "freedom24", Day: "2026-12-17", TotalBase: sp("1400.67")},
 	}, nil
 }
 func (d *fakeData) Movers(_ context.Context, days int) ([]store.MoverRow, error) {
 	d.moverDays = append(d.moverDays, days)
 	return []store.MoverRow{
-		{Symbol: "GAIN", Name: "Gainer Inc", Brokers: "etoro", Positions: 1, Compared: 1, PriceChange: sp("0.1000"), ValueChangeEUR: sp("120.00")},
-		{Symbol: "FLAT", Brokers: "etoro", Positions: 1, Compared: 1, PriceChange: sp("0.0000"), ValueChangeEUR: sp("0.00")},
-		{Symbol: "LOSS", Name: "Loser Plc", Brokers: "ibkr", Positions: 1, Compared: 1, PriceChange: sp("-0.0500"), ValueChangeEUR: sp("-80.00")},
+		{Symbol: "GAIN", Name: "Gainer Inc", Brokers: "etoro", Positions: 1, Compared: 1, PriceChange: sp("0.1000"), ValueChangeBase: sp("120.00")},
+		{Symbol: "FLAT", Brokers: "etoro", Positions: 1, Compared: 1, PriceChange: sp("0.0000"), ValueChangeBase: sp("0.00")},
+		{Symbol: "LOSS", Name: "Loser Plc", Brokers: "ibkr", Positions: 1, Compared: 1, PriceChange: sp("-0.0500"), ValueChangeBase: sp("-80.00")},
 	}, nil
 }
 func (d *fakeData) Rebuilding(context.Context) (bool, error) { return d.rebuilding, nil }
@@ -791,11 +802,11 @@ func TestQueryParametersReachTheData(t *testing.T) {
 
 func overviewRows() []store.OverviewRow {
 	return []store.OverviewRow{
-		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Positions: 557, PositionsEUR: sp("15610.20"), CashEUR: sp("740.13"), TotalEUR: sp("16350.33"),
-			BrokerTotalEUR: sp("16351.15"), DifferenceRatio: sp("-0.000050")},
-		{Connection: "freedom24", Account: "freedom24", Day: "2026-12-17", Positions: 7, PositionsEUR: sp("1100.00"), CashEUR: sp("300.67"), TotalEUR: sp("1400.67"), Unpriced: 1},
-		{Connection: "ibkr", Account: "U0000000", Day: "2026-12-16", Positions: 2, PositionsEUR: sp("131.73"), CashEUR: sp("16.79"), TotalEUR: sp("148.52"),
-			BrokerTotalEUR: sp("140.00"), DifferenceRatio: sp("0.060857")},
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Positions: 557, PositionsBase: sp("15610.20"), CashBase: sp("740.13"), TotalBase: sp("16350.33"),
+			BrokerTotalBase: sp("16351.15"), DifferenceRatio: sp("-0.000050")},
+		{Connection: "freedom24", Account: "freedom24", Day: "2026-12-17", Positions: 7, PositionsBase: sp("1100.00"), CashBase: sp("300.67"), TotalBase: sp("1400.67"), Unpriced: 1},
+		{Connection: "ibkr", Account: "U0000000", Day: "2026-12-16", Positions: 2, PositionsBase: sp("131.73"), CashBase: sp("16.79"), TotalBase: sp("148.52"),
+			BrokerTotalBase: sp("140.00"), DifferenceRatio: sp("0.060857")},
 	}
 }
 
@@ -1088,13 +1099,13 @@ func TestStatementUpload(t *testing.T) {
 // cashRows is cash at three brokers in three currencies; one has no rate.
 func cashRows() []store.CashRow {
 	return []store.CashRow{
-		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Currency: "USD", Bucket: "available", Amount: "1000.5", AmountEUR: sp("920.46")},
-		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Currency: "USD", Bucket: "copy:someone", CopiedFrom: "someone", Amount: "200", AmountEUR: sp("184.00")},
-		{Connection: "etoro", Account: "money", Day: "2026-12-17", Currency: "EUR", Bucket: "available", Amount: "50", AmountEUR: sp("50.00")},
-		{Connection: "freedom24", Account: "F1", Day: "2026-12-16", Currency: "USD", Bucket: "available", Amount: "300", AmountEUR: sp("276.00")},
-		{Connection: "freedom24", Account: "F1", Day: "2026-12-16", Currency: "EUR", Bucket: "available", Amount: "2500", AmountEUR: sp("2500.00")},
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Currency: "USD", Bucket: "available", Amount: "1000.5", AmountBase: sp("920.46")},
+		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Currency: "USD", Bucket: "copy:someone", CopiedFrom: "someone", Amount: "200", AmountBase: sp("184.00")},
+		{Connection: "etoro", Account: "money", Day: "2026-12-17", Currency: "EUR", Bucket: "available", Amount: "50", AmountBase: sp("50.00")},
+		{Connection: "freedom24", Account: "F1", Day: "2026-12-16", Currency: "USD", Bucket: "available", Amount: "300", AmountBase: sp("276.00")},
+		{Connection: "freedom24", Account: "F1", Day: "2026-12-16", Currency: "EUR", Bucket: "available", Amount: "2500", AmountBase: sp("2500.00")},
 		{Connection: "freedom24", Account: "F1", Day: "2026-12-16", Currency: "XYZ", Bucket: "available", Amount: "7"},
-		{Connection: "ibkr", Account: "U1", Day: "2026-12-16", Currency: "USD", Bucket: "available", Amount: "-20", AmountEUR: sp("-18.40")},
+		{Connection: "ibkr", Account: "U1", Day: "2026-12-16", Currency: "USD", Bucket: "available", Amount: "-20", AmountBase: sp("-18.40")},
 	}
 }
 
@@ -1108,14 +1119,14 @@ func TestCashByCurrency(t *testing.T) {
 	}
 	// Largest in euro first; what has no rate last.
 	want := []map[string]any{
-		{"currency": "EUR", "amount": "2550", "amount_eur": "2550.00", "brokers": "etoro, freedom24"},
-		{"currency": "USD", "amount": "1480.5", "amount_eur": "1362.06", "brokers": "etoro, freedom24, ibkr"},
-		{"currency": "XYZ", "amount": "7", "amount_eur": nil, "brokers": "freedom24"},
+		{"currency": "EUR", "amount": "2550", "amount_base": "2550.00", "brokers": "etoro, freedom24"},
+		{"currency": "USD", "amount": "1480.5", "amount_base": "1362.06", "brokers": "etoro, freedom24, ibkr"},
+		{"currency": "XYZ", "amount": "7", "amount_base": nil, "brokers": "freedom24"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v", got)
 	}
-	if csv := f.do("GET", "/api/v1/cash?by=currency&format=csv", readToken).Body.String(); !strings.HasPrefix(csv, "currency,amount,amount_eur,brokers\nEUR,2550,2550.00,\"etoro, freedom24\"\n") {
+	if csv := f.do("GET", "/api/v1/cash?by=currency&format=csv", readToken).Body.String(); !strings.HasPrefix(csv, "currency,amount,amount_base,brokers\nEUR,2550,2550.00,\"etoro, freedom24\"\n") {
 		t.Errorf("csv %q", csv)
 	}
 	if rec := f.do("GET", "/api/v1/cash?by=colour", readToken); rec.Code != 400 {
@@ -1140,5 +1151,39 @@ func TestPageShowsCashInItsOwnCurrency(t *testing.T) {
 		if !strings.Contains(in, want) {
 			t.Errorf("logged-in page lacks %q", want)
 		}
+	}
+}
+
+func TestPageAndAnswersNameTheBaseCurrency(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
+	f.data.overview = overviewRows()
+	f.data.cash = cashRows()
+	f.data.base = "USD"
+	in := getWithCookie(f, "/", cookieFor(readToken)).Body.String()
+	for _, want := range []string{"Total (USD)", "Broker's total (USD)", "In USD"} {
+		if !strings.Contains(in, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(in, "(EUR)") || strings.Contains(in, "euro") {
+		t.Error("the page still speaks of the euro")
+	}
+	for _, target := range []string{"/api/v1/overview", "/api/v1/cash?by=currency&format=csv"} {
+		if got := f.do("GET", target, readToken).Header().Get("X-Stonksnitch-Base-Currency"); got != "USD" {
+			t.Errorf("%s says its base currency is %q", target, got)
+		}
+	}
+}
+
+func TestHealthSaysWhenTheBaseCurrencyHasNoRates(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
+	f.data.base, f.data.baseUnrated = "XYZ", true
+	body := f.do("GET", "/api/v1/health", readToken).Body.String()
+	if !strings.Contains(body, `"degraded"`) || !strings.Contains(body, `"base_currency"`) || !strings.Contains(body, "XYZ") {
+		t.Errorf("health %s", body)
+	}
+	f.data.baseUnrated = false
+	if body := f.do("GET", "/api/v1/health", readToken).Body.String(); !strings.Contains(body, `"ok"`) {
+		t.Errorf("health %s", body)
 	}
 }

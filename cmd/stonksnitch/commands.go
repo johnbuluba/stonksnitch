@@ -116,6 +116,10 @@ func (a *app) engine(ctx context.Context) (*store.Store, *engine.Engine, error) 
 	if len(applied) > 0 {
 		a.log.Info("migrations applied", "count", len(applied), "names", fmt.Sprint(applied))
 	}
+	if err := st.SetBaseCurrency(ctx, a.cfg.BaseCurrency); err != nil {
+		_ = st.Close()
+		return nil, nil, err
+	}
 	if role := a.cfg.Database.ReadRole; role != "" {
 		switch granted, err := st.GrantRead(ctx, role); {
 		case err != nil:

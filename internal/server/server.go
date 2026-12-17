@@ -516,6 +516,13 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if s.Data != nil {
+		if rated, err := s.Data.BaseCurrencyHasRates(r.Context()); err == nil && !rated {
+			base, _ := s.Data.BaseCurrency(r.Context())
+			problems = append(problems, healthProblem{"", "base_currency",
+				fmt.Sprintf("the ECB publishes no rate for the base currency %s: amounts in other currencies have no value", base)})
+		}
+	}
 	status := "ok"
 	if len(problems) > 0 {
 		status = "degraded"

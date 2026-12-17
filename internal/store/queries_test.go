@@ -60,17 +60,17 @@ func TestPositionsAndCashInEuro(t *testing.T) {
 	}
 	// Ordered by account, then own before copied, then symbol.
 	acme, gold, coin := rows[0], rows[1], rows[2]
-	if acme.Symbol != "ACME" || acme.Day != "2026-12-19" || str(acme.EquityEUR) != "100.00" || acme.Equity != "110" {
-		t.Errorf("ACME on a Saturday uses Friday's rate 1.10: %+v (eur %s)", acme, str(acme.EquityEUR))
+	if acme.Symbol != "ACME" || acme.Day != "2026-12-19" || str(acme.EquityBase) != "100.00" || acme.Equity != "110" {
+		t.Errorf("ACME on a Saturday uses Friday's rate 1.10: %+v (eur %s)", acme, str(acme.EquityBase))
 	}
-	if gold.CopiedFrom != "some_trader" || str(gold.EquityEUR) != "1018.18" || str(gold.ExposureEUR) != "5090.91" || gold.Leverage != 5 {
-		t.Errorf("leveraged: equity %s exposure %s", str(gold.EquityEUR), str(gold.ExposureEUR))
+	if gold.CopiedFrom != "some_trader" || str(gold.EquityBase) != "1018.18" || str(gold.ExposureBase) != "5090.91" || gold.Leverage != 5 {
+		t.Errorf("leveraged: equity %s exposure %s", str(gold.EquityBase), str(gold.ExposureBase))
 	}
-	if coin.EquityEUR != nil || coin.Equity != "5" {
-		t.Errorf("a currency without a rate must have no euro value, got %s", str(coin.EquityEUR))
+	if coin.EquityBase != nil || coin.Equity != "5" {
+		t.Errorf("a currency without a rate must have no euro value, got %s", str(coin.EquityBase))
 	}
 	cash, err := s.Cash(ctx, nil)
-	if err != nil || len(cash) != 2 || cash[0].Currency != "EUR" || str(cash[0].AmountEUR) != "50.00" || str(cash[1].AmountEUR) != "200.00" {
+	if err != nil || len(cash) != 2 || cash[0].Currency != "EUR" || str(cash[0].AmountBase) != "50.00" || str(cash[1].AmountBase) != "200.00" {
 		t.Errorf("cash %+v, %v", cash, err)
 	}
 }
@@ -84,13 +84,13 @@ func TestOverviewSumsEquityNotExposure(t *testing.T) {
 	}
 	main, odd := rows[0], rows[1]
 	// (110 + 1120) / 1.10 = 1118.18; cash 200 + 50 = 250.
-	if str(main.PositionsEUR) != "1118.18" || str(main.CashEUR) != "250.00" || str(main.TotalEUR) != "1368.18" || main.Positions != 2 || main.Unpriced != 0 {
+	if str(main.PositionsBase) != "1118.18" || str(main.CashBase) != "250.00" || str(main.TotalBase) != "1368.18" || main.Positions != 2 || main.Unpriced != 0 {
 		t.Errorf("main %+v", main)
 	}
-	if str(main.BrokerTotal) != "1500" || str(main.BrokerTotalEUR) != "1363.64" || str(main.Difference) != "5" || str(main.DifferenceRatio) != "0.003333" || str(main.Currency) != "USD" {
-		t.Errorf("reconciliation: broker %s (%s EUR) diff %s ratio %s", str(main.BrokerTotal), str(main.BrokerTotalEUR), str(main.Difference), str(main.DifferenceRatio))
+	if str(main.BrokerTotal) != "1500" || str(main.BrokerTotalBase) != "1363.64" || str(main.Difference) != "5" || str(main.DifferenceRatio) != "0.003333" || str(main.Currency) != "USD" {
+		t.Errorf("reconciliation: broker %s (%s EUR) diff %s ratio %s", str(main.BrokerTotal), str(main.BrokerTotalBase), str(main.Difference), str(main.DifferenceRatio))
 	}
-	if odd.TotalEUR != nil || odd.Unpriced != 1 || odd.BrokerTotal != nil || odd.Difference != nil {
+	if odd.TotalBase != nil || odd.Unpriced != 1 || odd.BrokerTotal != nil || odd.Difference != nil {
 		t.Errorf("account without rates or broker total: %+v", odd)
 	}
 }
@@ -116,14 +116,14 @@ func TestValueHistoryPrefersTheBrokersFigure(t *testing.T) {
 		t.Fatalf("%d rows, %v: %+v", len(rows), err, rows)
 	}
 	// 18th: broker history 1100 USD at 1.10. 19th: broker 1500 at Friday's 1.10; the odd account from its snapshot.
-	if rows[0].Day != "2026-12-18" || str(rows[0].TotalEUR) != "1000.00" || rows[0].Source != "broker" {
-		t.Errorf("history day %+v (%s)", rows[0], str(rows[0].TotalEUR))
+	if rows[0].Day != "2026-12-18" || str(rows[0].TotalBase) != "1000.00" || rows[0].Source != "broker" {
+		t.Errorf("history day %+v (%s)", rows[0], str(rows[0].TotalBase))
 	}
-	if rows[1].Account != "main" || str(rows[1].TotalEUR) != "1363.64" || rows[1].Source != "broker" {
-		t.Errorf("snapshot day %+v (%s)", rows[1], str(rows[1].TotalEUR))
+	if rows[1].Account != "main" || str(rows[1].TotalBase) != "1363.64" || rows[1].Source != "broker" {
+		t.Errorf("snapshot day %+v (%s)", rows[1], str(rows[1].TotalBase))
 	}
-	if rows[2].Account != "odd" || rows[2].Source != "snapshot" || rows[2].TotalEUR != nil {
-		t.Errorf("unpriced account %+v (%s)", rows[2], str(rows[2].TotalEUR))
+	if rows[2].Account != "odd" || rows[2].Source != "snapshot" || rows[2].TotalBase != nil {
+		t.Errorf("unpriced account %+v (%s)", rows[2], str(rows[2].TotalBase))
 	}
 }
 
@@ -135,8 +135,8 @@ func TestTransactionsNewestFirstWithFilters(t *testing.T) {
 		t.Fatalf("%+v, %v", rows, err)
 	}
 	buy := rows[0]
-	if buy.Time != "2026-12-18T15:00:00Z" || str(buy.Amount) != "-110" || str(buy.AmountEUR) != "-100.00" || str(buy.Price) != "110" || buy.Fee != nil {
-		t.Errorf("buy %+v (amount %s eur %s price %s)", buy, str(buy.Amount), str(buy.AmountEUR), str(buy.Price))
+	if buy.Time != "2026-12-18T15:00:00Z" || str(buy.Amount) != "-110" || str(buy.AmountBase) != "-100.00" || str(buy.Price) != "110" || buy.Fee != nil {
+		t.Errorf("buy %+v (amount %s eur %s price %s)", buy, str(buy.Amount), str(buy.AmountBase), str(buy.Price))
 	}
 	if only, _ := s.Transactions(ctx, TransactionFilter{From: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}); len(only) != 1 {
 		t.Errorf("from filter: %d", len(only))
@@ -163,14 +163,14 @@ func TestEmptiedAccountShowsAsEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := s.Overview(ctx, nil)
-	if err != nil || len(rows) != 1 || rows[0].Day != "2026-12-15" || str(rows[0].TotalEUR) != "0.00" {
-		t.Fatalf("overview %+v (total %s), %v", rows, str(rows[0].TotalEUR), err)
+	if err != nil || len(rows) != 1 || rows[0].Day != "2026-12-15" || str(rows[0].TotalBase) != "0.00" {
+		t.Fatalf("overview %+v (total %s), %v", rows, str(rows[0].TotalBase), err)
 	}
 	if cash, _ := s.Cash(ctx, nil); len(cash) != 0 {
 		t.Errorf("cash rows of the old day are shown: %+v", cash)
 	}
 	hist, _ := s.ValueHistory(ctx, monday, tuesday)
-	if len(hist) != 2 || str(hist[0].TotalEUR) != "500.00" || str(hist[1].TotalEUR) != "0.00" {
+	if len(hist) != 2 || str(hist[0].TotalBase) != "500.00" || str(hist[1].TotalBase) != "0.00" {
 		t.Errorf("history %+v", hist)
 	}
 }
@@ -186,8 +186,8 @@ func TestUnpricedAccountHasNoEuroTotal(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, _ := s.Overview(ctx, nil)
-	if len(rows) != 1 || rows[0].TotalEUR != nil || rows[0].PositionsEUR != nil || str(rows[0].CashEUR) != "0.00" || rows[0].Unpriced != 1 {
-		t.Errorf("row %+v: total %s positions %s cash %s", rows[0], str(rows[0].TotalEUR), str(rows[0].PositionsEUR), str(rows[0].CashEUR))
+	if len(rows) != 1 || rows[0].TotalBase != nil || rows[0].PositionsBase != nil || str(rows[0].CashBase) != "0.00" || rows[0].Unpriced != 1 {
+		t.Errorf("row %+v: total %s positions %s cash %s", rows[0], str(rows[0].TotalBase), str(rows[0].PositionsBase), str(rows[0].CashBase))
 	}
 }
 
@@ -203,7 +203,70 @@ func TestStaleRateIsNotUsed(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, _ := s.Positions(ctx, nil)
-	if str(rows[0].EquityEUR) != "100.00" || rows[1].EquityEUR != nil {
-		t.Errorf("ACME %s (a six-day-old rate is fine), RUBY %s (a rate from 2022 is not)", str(rows[0].EquityEUR), str(rows[1].EquityEUR))
+	if str(rows[0].EquityBase) != "100.00" || rows[1].EquityBase != nil {
+		t.Errorf("ACME %s (a six-day-old rate is fine), RUBY %s (a rate from 2022 is not)", str(rows[0].EquityBase), str(rows[1].EquityBase))
+	}
+}
+
+// With another base currency every figure is in it: its own amounts are
+// untouched, euro amounts go by its rate and others cross over the euro.
+func TestFiguresInAnotherBaseCurrency(t *testing.T) {
+	s := testStore(t)
+	seed(t, s)
+	if base, err := s.BaseCurrency(ctx); err != nil || base != "EUR" {
+		t.Fatalf("the base starts as the euro: %q, %v", base, err)
+	}
+	if err := s.SetBaseCurrency(ctx, "USD"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := s.Positions(ctx, nil)
+	if str(rows[0].EquityBase) != "110.00" || str(rows[1].ExposureBase) != "5600.00" || rows[2].EquityBase != nil {
+		t.Errorf("positions in dollars: %s, %s, %s", str(rows[0].EquityBase), str(rows[1].ExposureBase), str(rows[2].EquityBase))
+	}
+	// 50 EUR at Friday's 1.10 is 55 USD.
+	cash, _ := s.Cash(ctx, nil)
+	if str(cash[0].AmountBase) != "55.00" || str(cash[1].AmountBase) != "220.00" {
+		t.Errorf("cash in dollars: %s, %s", str(cash[0].AmountBase), str(cash[1].AmountBase))
+	}
+	over, _ := s.Overview(ctx, nil)
+	if str(over[0].TotalBase) != "1505.00" || str(over[0].BrokerTotalBase) != "1500.00" || over[0].BaseCurrency != "USD" {
+		t.Errorf("overview in dollars: %+v (total %s broker %s)", over[0], str(over[0].TotalBase), str(over[0].BrokerTotalBase))
+	}
+	history, _ := s.ValueHistory(ctx, date(2026, 12, 1), date(2026, 12, 31))
+	if str(history[0].TotalBase) != "1100.00" || str(history[1].TotalBase) != "1500.00" {
+		t.Errorf("the view follows the base too: %s, %s", str(history[0].TotalBase), str(history[1].TotalBase))
+	}
+
+	// GBP is 0.5 a euro and USD 1.10: 55 USD is 25 GBP; 220 USD is 100 GBP.
+	if err := s.SetBaseCurrency(ctx, "GBP"); err != nil {
+		t.Fatal(err)
+	}
+	cash, _ = s.Cash(ctx, nil)
+	if str(cash[0].AmountBase) != "25.00" || str(cash[1].AmountBase) != "100.00" {
+		t.Errorf("cash in pounds: %s, %s", str(cash[0].AmountBase), str(cash[1].AmountBase))
+	}
+}
+
+// A base the ECB has no rate for values only what is already in it.
+func TestBaseCurrencyWithoutRates(t *testing.T) {
+	s := testStore(t)
+	seed(t, s)
+	if known, _ := s.BaseCurrencyHasRates(ctx); !known {
+		t.Error("the euro needs no rates")
+	}
+	if err := s.SetBaseCurrency(ctx, "XYZ"); err != nil {
+		t.Fatal(err)
+	}
+	if known, _ := s.BaseCurrencyHasRates(ctx); known {
+		t.Error("XYZ has no rates")
+	}
+	rows, _ := s.Positions(ctx, nil)
+	if rows[0].EquityBase != nil || str(rows[2].EquityBase) != "5.00" {
+		t.Errorf("only XYZ amounts have a value: %s, %s", str(rows[0].EquityBase), str(rows[2].EquityBase))
+	}
+	for _, bad := range []string{"", "usd", "EURO", "E R"} {
+		if err := s.SetBaseCurrency(ctx, bad); err == nil {
+			t.Errorf("%q is not a currency code", bad)
+		}
 	}
 }

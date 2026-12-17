@@ -229,3 +229,14 @@ func TestInstrumentPinsAreLoaded(t *testing.T) {
 		t.Errorf("pins %+v", cfg.Instruments)
 	}
 }
+
+func TestBaseCurrencyMustBeACode(t *testing.T) {
+	if cfg := mustLoad(t, "base_currency: USD\n", "STONKSNITCH_DATABASE__URL=postgres://u:p@h/d"); cfg.BaseCurrency != "USD" {
+		t.Errorf("base currency %q", cfg.BaseCurrency)
+	}
+	for _, bad := range []string{"usd", "EURO", `""`, "E1R"} {
+		if _, err := load(t, "base_currency: "+bad+"\n", "STONKSNITCH_DATABASE__URL=postgres://u:p@h/d"); err == nil || !strings.Contains(err.Error(), "base_currency") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

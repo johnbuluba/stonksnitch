@@ -277,12 +277,17 @@ func (c *Connection) setProblem(p string) {
 
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
+var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
 func (c *Config) validate() error {
 	var errs []error
 	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	if c.Listen == "" {
 		add("listen: must not be empty")
+	}
+	if !currencyCode.MatchString(c.BaseCurrency) {
+		add("base_currency: %q is not a three-letter currency code such as EUR", c.BaseCurrency)
 	}
 	if c.Database.URL == "" {
 		add("database.url: required (set %sDATABASE__URL)", EnvPrefix)

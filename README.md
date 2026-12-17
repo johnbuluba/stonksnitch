@@ -13,7 +13,7 @@ whatever wants to read it. Think of what Prowlarr is for indexers.
 **Status: stage 1.** stonksnitch connects to the brokers on a schedule, stores
 every answer untouched in PostgreSQL, and turns those answers into
 positions, cash, account totals with their history, and transactions, all
-with euro values. The mappings were written against real answers of the
+valued in one base currency (the euro unless you set another). The mappings were written against real answers of the
 three brokers below. What eToro's API does not have (dividends, deposits,
 fees, trades older than a year) comes from its account statement, a file
 you download and hand over.
@@ -33,8 +33,8 @@ you download and hand over.
 - **Copies** (eToro): every copied position, marked with the trader it is
   copied from, plus the money the copy holds uninvested.
 - **Cash** in the currency it is held in, per account and added up per
-  currency over all brokers (never only as a euro figure).
-- **Account totals in euro**, with history: the broker's own daily figure
+  currency over all brokers (never only as a figure in the base currency).
+- **Account totals in the base currency**, with history: the broker's own daily figure
   where it has one (IBKR and eToro go back a year), otherwise the sum of
   what was read.
 - **A check**: positions plus cash are compared with the broker's own total
@@ -50,9 +50,15 @@ you download and hand over.
 - **Transactions**: trades, currency conversions, deposits, withdrawals,
   dividends, withholding tax, fees.
 
-Euro values use the European Central Bank's daily reference rate of the
-day, or the latest earlier one up to ten days back. A holding in a currency the ECB does not
-publish has no euro value and is counted as "unpriced", never as zero.
+Figures ending in `_base` are in the base currency, `base_currency` in the
+config (`EUR` by default; any currency the ECB publishes a rate for). They
+use the European Central Bank's daily reference rates of the day, or the
+latest earlier ones up to ten days back; a base other than the euro crosses
+over the euro. A holding in a currency the ECB does not publish has no base
+value and is counted as "unpriced", never as zero. Nothing stored is in the
+base currency, so changing it changes every figure, history included, at
+the next start. Each data answer names the currency in the header
+`X-Stonksnitch-Base-Currency`, and the overview has it in a column.
 
 Transactions keep each broker's own notion of an amount, so do not add them
 up across brokers yet: for IBKR and Freedom24 the amount of a trade is the
@@ -144,7 +150,7 @@ name.
 | Setting | Default | Meaning |
 |---|---|---|
 | `listen` | `:8080` | address of the HTTP server |
-| `base_currency` | `EUR` | currency of totals (used from stage 1) |
+| `base_currency` | `EUR` | currency of every total and `_base` figure: a three-letter code the ECB publishes rates for |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error` |
 | `log.format` | `json` | `json` or `text` |
 | `database.url` | — | PostgreSQL URL; required |
@@ -292,7 +298,7 @@ stored with the raw answers, which only the admin token can read.
 | `GET /api/v1/connections` | read | every connection: state, last and next sync, failures, key expiry |
 | `GET /api/v1/health` | read | `ok` or `degraded`, with the list of what needs you |
 | `POST /api/v1/sync[?connection=NAME]` | admin | start a sync now (`202`); `409` if it is running or not usable |
-| `GET /api/v1/overview[?date=]` | read | one row per account: positions, cash and total in euro, the broker's own total, the difference |
+| `GET /api/v1/overview[?date=]` | read | one row per account: positions, cash and total in the base currency, the broker's own total, the difference |
 | `GET /api/v1/positions[?date=]` | read | every position of each account's latest snapshot (or the latest on or before `date`) |
 | `GET /api/v1/cash[?date=][&by=currency]` | read | cash balances, each in its own currency; with `by=currency` one row per currency over all brokers |
 | `GET /api/v1/value-history[?from=&to=]` | read | each account's value per day; the last 365 days by default |
@@ -300,7 +306,7 @@ stored with the raw answers, which only the admin token can read.
 | `GET /api/v1/holdings` | read | what you hold, merged across brokers by instrument (a contract on a share is its own row), with ISIN, market and what the match rests on, largest first, with each holding's share |
 | `GET /api/v1/allocation[?by=asset_class\|broker\|currency]` | read | everything held, cash included, split one way |
 | `GET /api/v1/changes` | read | each account's latest value against one, seven and thirty days earlier |
-| `GET /api/v1/movers?days=1` | read | how each holding moved over 1, 7 or 30 days: the price in its own currency and the value in euro, over the positions held in the same quantity on both days; largest gain first |
+| `GET /api/v1/movers?days=1` | read | how each holding moved over 1, 7 or 30 days: the price in its own currency and the value in the base currency, over the positions held in the same quantity on both days; largest gain first |
 | `POST /api/v1/connections/{name}/statements[?filename=]` | admin | upload a file downloaded from the broker (eToro's account statement, XLSX)as the request body, at most 32 MiB; `201` when new, `200` when it was already stored (it is read again) |
 | `GET /api/v1/raw?connection=&endpoint=&limit=` | admin | stored answers, newest first, without content |
 | `GET /api/v1/raw/{id}` | admin | one stored answer, exactly as the broker sent it |
@@ -370,7 +376,7 @@ a reconciliation that is off. The chart installs them with
 
 ### Dashboards
 
-The view `portfolio_daily` (`day, connection, account_id, total_eur,
+The view `portfolio_daily` (`day, connection, account_id, total_base,
 source`) is what the value-history endpoint serves; a Grafana PostgreSQL
 data source can chart it directly. Create a login role for the dashboard
 and name it in `database.read_role`: it can then read the view and the

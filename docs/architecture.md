@@ -33,7 +33,10 @@
    ticker-only guess excepted). `instrument_aliases` keeps every
    description and the rule that placed it.
 3. **Read** (`internal/store/queries.go`, `internal/server`). Queries add
-   euro values from the ECB rates (`internal/fx`) at read time.
+   values in the base currency from the ECB rates (`internal/fx`) at read
+   time, through the database function `to_base` that the view
+   `portfolio_daily` uses too. The base currency is copied from the config
+   into the `settings` table at start.
 
 ## Rules the code keeps
 
@@ -45,7 +48,7 @@
   adds to the account, `exposure` its size in the market; totals add equity.
 - **Nothing is guessed to be zero.** A value a total depends on must be in
   the answer, or that answer is recorded as unreadable. A holding without an
-  exchange rate has no euro value.
+  exchange rate has no value in the base currency.
 - **Failures have a class** (`source.Class`): auth, config, unavailable,
   rate_limited, bad_response, internal. It decides the retry pace and what
   the page, the API and the metrics say.
