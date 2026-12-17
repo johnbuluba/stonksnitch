@@ -1,0 +1,112 @@
+name: release
+
+# Versions follow Semantic Versioning and are decided by release-please from
+# the Conventional Commits on main (see pr-title.yml). It keeps a release
+# pull request open with the next version and the changelog; merging that
+# pull request creates the tag vX.Y.Z and the GitHub release, and this
+# workflow then publishes, for that tag:
+#   - the image  ghcr.io/<owner>/stonksnitch:X.Y.Z, :X.Y, :latest (and :X from 1.0)
+#   - the chart  oci://ghcr.io/<owner>/charts/stonksnitch, version X.Y.Z
+# Image version, chart version and chart appVersion are always the same.
+on:
+  push:
+    branches: [main]
+  # Re-publish an existing release (e.g. after a failed publish job).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish, e.g. v0.1.2 (also moves latest)
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  CHART_REPO: oci://ghcr.io/${{ github.repository_owner }}/charts
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
+      version: ${{ steps.rp.outputs.version }}
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish:
+    needs: release-please
+    if: >-
+      !cancelled() &&
+      (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Resolve version
+        id: v
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid tag: $TAG"; exit 1; }
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Chart version must match the tag
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          chart=$(yq '.version' charts/stonksnitch/Chart.yaml)
+          app=$(yq '.appVersion' charts/stonksnitch/Chart.yaml)
+          [[ "$chart" == "$VERSION" && "$app" == "$VERSION" ]] || {
+            echo "Chart.yaml has version $chart / appVersion $app, the tag is $VERSION"; exit 1; }
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ env.TAG }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
+            type=semver,pattern={{major}},value=${{ env.TAG }},enable=${{ !startsWith(steps.v.outputs.version, '0.') }}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.v.outputs.version }}
+      # While the repository is private there is no signing or provenance:
+      # keyless cosign writes the repository's name into a public log, and
+      # GitHub attestations are not offered for private personal repositories.
+      # Add both when the project goes public.
+
+      - uses: azure/setup-helm@v5
+        with:
+          # renovate: datasource=github-releases depName=helm/helm
+          version: v4.3.3
+      - name: Package and push chart
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm package charts/stonksnitch -d /tmp/chart
+          helm push "/tmp/chart/stonksnitch-${VERSION}.tgz" "$CHART_REPO"

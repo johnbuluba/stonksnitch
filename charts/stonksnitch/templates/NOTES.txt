@@ -1,0 +1,13 @@
+stonksnitch {{ .Values.image.tag | default .Chart.AppVersion }} is installed.
+
+Status page (shows which brokers are configured and syncing):
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "stonksnitch.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  http://localhost:{{ .Values.service.port }}/
+
+Environment comes from Secret {{ .Values.existingSecret }}. A broker whose key
+is missing there shows as "not configured"; the others keep running.
+{{- if not .Values.config.connections }}
+
+No connections are configured yet: add them under config.connections.
+{{- end }}

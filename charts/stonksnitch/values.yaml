@@ -1,0 +1,101 @@
+image:
+  # -- Image repository.
+  repository: ghcr.io/johnbuluba/stonksnitch
+  # -- Image tag. Defaults to the chart appVersion.
+  tag: ""
+  # -- Image pull policy.
+  pullPolicy: IfNotPresent
+
+# -- Image pull secrets.
+imagePullSecrets: []
+# -- Override the chart name.
+nameOverride: ""
+# -- Override the full resource name.
+fullnameOverride: ""
+
+# -- Name of an existing Secret whose keys become environment variables of
+# the pod. Required. It must hold STONKSNITCH_DATABASE__URL, should hold
+# STONKSNITCH_API__READ_TOKEN and STONKSNITCH_API__ADMIN_TOKEN, and holds the
+# broker keys under the variable names used in config.connections[].secrets.
+existingSecret: ""
+
+# -- stonksnitch configuration, rendered into config.yaml. Same schema as
+# the application's config file (see examples/config.yaml in the repository);
+# `listen` is set by the chart. Secrets do not go here: `secrets` maps a
+# secret's name to the NAME of an environment variable from existingSecret.
+config:
+  base_currency: EUR
+  log:
+    level: info
+    format: json
+  # -- (list) One entry per login at a broker.
+  connections: []
+  # - name: ibkr
+  #   kind: ibkr
+  #   interval: 6h
+  #   settings:
+  #     query_id: "123456"
+  #     key_expires_on: "2027-12-01"
+  #   secrets:
+  #     token: IBKR_FLEX_TOKEN
+
+# -- Extra environment variables (list of name/value or name/valueFrom).
+extraEnv: []
+
+service:
+  # -- Service type.
+  type: ClusterIP
+  # -- Port of the HTTP server: status page, API, probes and /metrics.
+  port: 8080
+
+serviceMonitor:
+  # -- Create a ServiceMonitor (Prometheus Operator).
+  enabled: false
+  # -- Scrape interval.
+  interval: 1m
+  # -- Scrape timeout.
+  scrapeTimeout: 20s
+  # -- Extra labels on the ServiceMonitor.
+  labels: {}
+
+prometheusRule:
+  # -- Create a PrometheusRule with the project's alerts: key problem, key
+  # expiring, sync failing, sync stale, scheduler stuck, service down.
+  enabled: false
+  # -- Extra labels on the PrometheusRule.
+  labels: {}
+
+# -- Pod annotations. Change one to restart the pod after the Secret changed.
+podAnnotations: {}
+# -- Pod labels.
+podLabels: {}
+
+# -- Container resources.
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+# -- Pod security context. The image runs as the non-root user 65532.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+# -- Container security context. The service needs no writable disk.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+# -- Node selector.
+nodeSelector: {}
+# -- Tolerations.
+tolerations: []
+# -- Affinity.
+affinity: {}

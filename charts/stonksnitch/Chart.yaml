@@ -1,0 +1,19 @@
+apiVersion: v2
+name: stonksnitch
+description: Read-only, self-hosted gateway to your broker accounts.
+type: application
+version: 0.0.0 # x-release-please-version
+appVersion: "0.0.0" # x-release-please-version
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/johnbuluba/stonksnitch
+sources:
+  - https://github.com/johnbuluba/stonksnitch
+keywords:
+  - broker
+  - portfolio
+  - interactive-brokers
+  - etoro
+  - freedom24
+maintainers:
+  - name: johnbuluba
+    url: https://github.com/johnbuluba

@@ -1,5 +1,6 @@
-# Example Prometheus alert rules for stonksnitch. Load the file with
-# `rule_files:` or wrap the groups in a PrometheusRule.
+# Alert rules for stonksnitch: the `groups` of a Prometheus rule file.
+# The chart wraps them in a PrometheusRule (prometheusRule.enabled); without
+# the chart, load this file with `rule_files:`.
 #
 # A connection that is simply not configured yet raises nothing:
 # stonksnitch_connection_configured == 0 is a state, not an alert.

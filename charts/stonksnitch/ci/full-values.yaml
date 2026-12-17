@@ -1,0 +1,39 @@
+existingSecret: stonksnitch
+imagePullSecrets:
+  - name: registry
+config:
+  log:
+    level: debug
+    format: json
+  connections:
+    - name: ibkr
+      kind: ibkr
+      interval: 6h
+      settings:
+        query_id: "123456"
+        opened_on: "2021-03-01"
+        key_expires_on: "2027-12-01"
+      secrets:
+        token: IBKR_FLEX_TOKEN
+    - name: freedom24
+      kind: freedom24
+      secrets:
+        public_key: FREEDOM24_PUBLIC_KEY
+        private_key: FREEDOM24_PRIVATE_KEY
+    - name: etoro
+      kind: etoro
+      interval: 2h
+      secrets:
+        api_key: ETORO_API_KEY
+        user_key: ETORO_USER_KEY
+serviceMonitor:
+  enabled: true
+  labels:
+    release: prometheus
+prometheusRule:
+  enabled: true
+podAnnotations:
+  secret-version: "1"
+extraEnv:
+  - name: TZ
+    value: UTC
