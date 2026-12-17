@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/johnbuluba/stonksnitch/compare/v0.7.0...v0.8.0) (2026-12-17)
+
+
+### Features
+
+* cash per currency, in its own currency, in the API and on the page ([8ad1bdf](https://github.com/johnbuluba/stonksnitch/commit/8ad1bdfc3e3d19c83b3afed25cc51f6205f3d688))
+
 ## [0.7.0](https://github.com/johnbuluba/stonksnitch/compare/v0.6.0...v0.7.0) (2026-12-17)
 
 
