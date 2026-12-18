@@ -103,8 +103,9 @@ Restart stonksnitch. The first sync starts right away.
 - **A split shows as two rows**, the old shares leaving and the new ones arriving,
   without a cash amount.
 - **Without the `metadata` permission** everything still works, but the asset class of
-  each holding shows as `OTHER`. Trades of an instrument you no longer hold show as
-  `OTHER` either way: only the instruments held are looked up.
+  each holding and trade shows as `OTHER`. With it, instruments you no longer hold are
+  looked up too, from the trades and dividends that name them; one that Trading 212
+  no longer lists (an expired warrant, say) stays `OTHER`.
 - **Tickers carry a suffix** such as `_US_EQ`. stonksnitch removes it; each instrument
   also comes with its ISIN, which is what matches it across brokers.
 

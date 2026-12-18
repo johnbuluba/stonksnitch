@@ -113,6 +113,12 @@ type session struct {
 	// notBefore is when the next request to a path may go: Trading 212
 	// counts requests per path.
 	notBefore map[string]time.Time
+	// list is the instrument list once asked for; listed says it was asked
+	// for, so that a list that did not come is not asked for again.
+	list   []json.RawMessage
+	listed bool
+	// traded are the tickers the history names.
+	traded map[string]bool
 }
 
 func (trading212) Collect(ctx context.Context, conn source.Connection, since time.Time, st source.RawStore) error {
@@ -120,7 +126,7 @@ func (trading212) Collect(ctx context.Context, conn source.Connection, since tim
 	if err != nil {
 		return err
 	}
-	s := &session{client: client, auth: authorization(conn), redact: redactor(conn), store: st, notBefore: map[string]time.Time{}}
+	s := &session{client: client, auth: authorization(conn), redact: redactor(conn), store: st, notBefore: map[string]time.Time{}, traded: map[string]bool{}}
 
 	// Cash and positions are two answers but one picture of the account:
 	// both must arrive, and they are stored as one document.
@@ -140,13 +146,8 @@ func (trading212) Collect(ctx context.Context, conn source.Connection, since tim
 	// is. It is stored first so that the snapshot is read with it; a key
 	// without that permission, or a list that does not come, costs the
 	// kind and nothing else.
-	if len(held) > 0 {
-		if err := s.instruments(ctx, held); err != nil {
-			if ctx.Err() != nil {
-				return err
-			}
-			logging.From(ctx).Warn("instrument list not available, continuing without it", "endpoint", "instruments", "err", err)
-		}
+	if err := s.describe(ctx, held); err != nil {
+		return err
 	}
 	snapshot := bytes.Join([][]byte{[]byte(`{"summary":`), summary, []byte(`,"positions":`), positions, []byte(`}`)}, nil)
 	if err := s.add(ctx, "snapshot", snapshot); err != nil {
@@ -167,7 +168,34 @@ func (trading212) Collect(ctx context.Context, conn source.Connection, since tim
 	if err := s.history(ctx, "dividends", pathDividends, cutoff); err != nil {
 		return err
 	}
-	return s.history(ctx, "transactions", pathTransactions, cutoff)
+	if err := s.history(ctx, "transactions", pathTransactions, cutoff); err != nil {
+		return err
+	}
+	// What was traded but is no longer held: its trades are shown with
+	// the kind learned here.
+	gone := map[string]bool{}
+	for ticker := range s.traded {
+		if !held[ticker] {
+			gone[ticker] = true
+		}
+	}
+	return s.describe(ctx, gone)
+}
+
+// describe stores the instrument list's entries for these tickers. A key
+// without that permission, or a list that does not come, costs the kind
+// and nothing else.
+func (s *session) describe(ctx context.Context, tickers map[string]bool) error {
+	if len(tickers) == 0 {
+		return nil
+	}
+	if err := s.instruments(ctx, tickers); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		logging.From(ctx).Warn("instrument list not available, continuing without it", "endpoint", "instruments", "err", err)
+	}
+	return nil
 }
 
 // get makes one request and returns the body when it is a 200 with JSON.
@@ -262,16 +290,18 @@ func tickers(positions []byte) (map[string]bool, error) {
 // held. The whole list is many thousands of entries; the entries that are
 // kept are kept as received.
 func (s *session) instruments(ctx context.Context, held map[string]bool) error {
-	body, err := s.get(ctx, pathInstruments, nil)
-	if err != nil {
-		return err
-	}
-	var all []json.RawMessage
-	if err := json.Unmarshal(body, &all); err != nil {
-		return source.Errorf(source.ClassBadResponse, "Trading 212 %s: the answer is not a list", pathInstruments)
+	if !s.listed {
+		s.listed = true
+		body, err := s.get(ctx, pathInstruments, nil)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(body, &s.list); err != nil {
+			return source.Errorf(source.ClassBadResponse, "Trading 212 %s: the answer is not a list", pathInstruments)
+		}
 	}
 	var kept [][]byte
-	for _, raw := range all {
+	for _, raw := range s.list {
 		var ins struct {
 			Ticker string `json:"ticker"`
 		}
@@ -312,6 +342,9 @@ func (s *session) history(ctx context.Context, endpoint, path string, cutoff tim
 		}
 		var first time.Time
 		for i, raw := range page.Items {
+			if ticker := itemTicker(endpoint, raw); ticker != "" {
+				s.traded[ticker] = true
+			}
 			t := itemTime(endpoint, raw)
 			if i == 0 {
 				first = t
@@ -348,6 +381,31 @@ func (s *session) history(ctx context.Context, endpoint, path string, cutoff tim
 		query = next.Query()
 	}
 	return source.Errorf(source.ClassBadResponse, "Trading 212 %s: more than %d pages", path, maxPages)
+}
+
+// itemTicker returns the ticker an order or a dividend names, or "".
+func itemTicker(endpoint string, raw json.RawMessage) string {
+	type named struct {
+		Ticker     string `json:"ticker"`
+		Instrument struct {
+			Ticker string `json:"ticker"`
+		} `json:"instrument"`
+	}
+	var item struct {
+		named
+		Order named `json:"order"`
+	}
+	if json.Unmarshal(raw, &item) != nil {
+		return ""
+	}
+	n := item.named
+	if endpoint == "orders" {
+		n = item.Order
+	}
+	if n.Ticker != "" {
+		return n.Ticker
+	}
+	return n.Instrument.Ticker
 }
 
 // itemTime returns when a dividend or a transaction happened, or the zero

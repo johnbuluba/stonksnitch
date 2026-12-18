@@ -243,6 +243,52 @@ func TestCollectContinuesWithoutInstruments(t *testing.T) {
 	}
 }
 
+// What was bought or sold but is no longer held is described too, after
+// the history that names it, so that its trades say what kind of thing it
+// is. The list is asked for once.
+func TestCollectDescribesWhatWasTradedButIsNotHeld(t *testing.T) {
+	e := setup(t)
+	sold := `{"order":{"id":7,"createdAt":"2026-06-01T10:00:00Z","side":"SELL","ticker":"OTHER_US_EQ"},"fill":{"id":8,"filledAt":"2026-06-01T10:00:00Z","type":"TRADE","quantity":1,"price":10}}`
+	e.api.answer = func(c call, _ int) (int, http.Header, string) {
+		if c.path == pathOrders {
+			return 0, nil, page("", orderItem(1, "2026-01-05T10:00:00Z"), sold)
+		}
+		return 0, nil, ""
+	}
+	if err := e.collect(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(e.store.Endpoints()); got != "[instruments snapshot orders instruments]" {
+		t.Fatalf("stored %s", got)
+	}
+	traded := string(e.doc("instruments")[1].Content)
+	if !strings.Contains(traded, `"ticker":"OTHER_US_EQ","type":"ETF"`) || strings.Contains(traded, "ACME_US_EQ") {
+		t.Errorf("second instruments document: %s", traded)
+	}
+	if n := len(e.api.of(pathInstruments)); n != 1 {
+		t.Errorf("instrument list asked for %d times", n)
+	}
+}
+
+func TestCollectDescribesTradedInstrumentsWhenNothingIsHeld(t *testing.T) {
+	e := setup(t)
+	e.api.answer = func(c call, _ int) (int, http.Header, string) {
+		switch c.path {
+		case pathPositions:
+			return 0, nil, "[]"
+		case pathOrders:
+			return 0, nil, page("", orderItem(1, "2026-01-05T10:00:00Z"))
+		}
+		return 0, nil, ""
+	}
+	if err := e.collect(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(e.store.Endpoints()); got != "[snapshot orders instruments]" {
+		t.Errorf("stored %s", got)
+	}
+}
+
 func orderItem(id int, at string) string {
 	return fmt.Sprintf(`{"order":{"id":%d,"createdAt":%q,"side":"BUY","ticker":"ACME_US_EQ"},"fill":{"id":%d,"filledAt":%q,"type":"TRADE","quantity":1,"price":10}}`, id, at, id+1000, at)
 }

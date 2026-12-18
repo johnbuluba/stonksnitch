@@ -212,6 +212,39 @@ func TestDescriptionThatGainsAnISINKeepsItsInstrument(t *testing.T) {
 	}
 }
 
+func TestTransactionOfUnknownKindTakesItsInstrumentsKind(t *testing.T) {
+	// A trade read before anything said what its instrument is (Trading
+	// 212 only describes what is held) is shown with the kind learned
+	// later; a class the broker gave stays as it was.
+	s := testStore(t)
+	day := date(2026, 12, 16)
+	unknown := model.Transaction{Account: "a", ExternalID: "t1", Time: day, Type: model.Sell, AssetClass: model.OtherAsset, Symbol: "ACME", Currency: "USD",
+		Instrument: model.InstrumentRef{Key: "ACME_US_EQ", Ticker: "ACME", Market: "US"}}
+	contract := unknown
+	contract.ExternalID, contract.AssetClass = "t2", model.CFD
+	nothing := model.Transaction{Account: "a", ExternalID: "t3", Time: day, Type: model.Sell, AssetClass: model.OtherAsset, Symbol: "ZZZ", Currency: "USD",
+		Instrument: model.InstrumentRef{Key: "ZZZ_US_EQ", Ticker: "ZZZ", Market: "US"}}
+	recs := model.Records{Transactions: []model.Transaction{unknown, contract, nothing}}
+	if err := s.ApplyRecords(ctx, "t212", rawDoc(t, s, "t212", "orders"), 1, recs); err != nil {
+		t.Fatal(err)
+	}
+	hold(t, s, described{conn: "t212", ref: ref("ACME_US_EQ", "US0000000001", "ACME", "US", model.Stock)})
+	if err := s.SetConnections(ctx, []string{"t212"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := s.Transactions(ctx, TransactionFilter{Connection: "t212"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.ExternalID] = r.AssetClass
+	}
+	if got["t1"] != model.Stock || got["t2"] != model.CFD || got["t3"] != model.OtherAsset {
+		t.Errorf("asset classes %v, want t1 STOCK, t2 CFD, t3 OTHER", got)
+	}
+}
+
 func TestInstrumentKnownByItsBrokerKeyKeepsItsISIN(t *testing.T) {
 	s := testStore(t)
 	hold(t, s, described{conn: "f24", ref: ref("ACME.US", "US0000000001", "ACME", "US", model.Stock)})

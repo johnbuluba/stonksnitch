@@ -246,11 +246,16 @@ func (s *Store) Transactions(ctx context.Context, f TransactionFilter) ([]Transa
 	rows := []TransactionRow{}
 	err := s.db.NewRaw(`
 		SELECT to_char(x.ts AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS ts, x.connection, x.account_id, x.external_id, x.type,
-			x.broker_type, x.asset_class, x.symbol, x.isin, x.name, trim_scale(x.quantity)::text AS quantity,
+			x.broker_type,
+			-- A row read before anything said what its instrument is
+			-- (Trading 212 describes only what is held) takes the kind
+			-- learned since, from any broker.
+			CASE WHEN x.asset_class = 'OTHER' AND coalesce(i.kind, '') <> '' THEN i.kind ELSE x.asset_class END AS asset_class,
+			x.symbol, x.isin, x.name, trim_scale(x.quantity)::text AS quantity,
 			trim_scale(x.price)::text AS price, x.currency, trim_scale(x.amount)::text AS amount,
 			round(`+toBase("x.amount", "x.currency", "(x.ts AT TIME ZONE 'UTC')::date")+`, 2)::text AS amount_base,
 			trim_scale(x.fee)::text AS fee, x.fee_currency, x.copied
-		FROM transactions x WHERE `+strings.Join(where, " AND ")+`
+		FROM transactions x LEFT JOIN instruments i ON i.id = x.instrument_id WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY x.ts DESC, x.connection, x.account_id, x.external_id`+limit, args...).Scan(ctx, &rows)
 	if err != nil {
 		return nil, false, fmt.Errorf("store: transactions: %w", err)
