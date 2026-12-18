@@ -214,12 +214,20 @@ func (c *client) account(ctx context.Context, accounts []account, to, currency s
 }
 
 // activities lists an account's activities, oldest first.
-func (c *client) activities(ctx context.Context, accountID string) ([]activity, error) {
-	var all []activity
+// listed is an activity as the list returns it. Only the id and the comment
+// are read: the comment carries the hash of everything else, and the list
+// shapes other fields (tags, the instrument) differently from the import.
+type listed struct {
+	ID      string `json:"id"`
+	Comment string `json:"comment"`
+}
+
+func (c *client) activities(ctx context.Context, accountID string) ([]listed, error) {
+	var all []listed
 	for skip := 0; ; {
 		var page struct {
-			Activities []activity `json:"activities"`
-			Count      int        `json:"count"`
+			Activities []listed `json:"activities"`
+			Count      int      `json:"count"`
 		}
 		q := url.Values{"accounts": {accountID}, "skip": {strconv.Itoa(skip)}, "take": {"1000"},
 			"sortColumn": {"date"}, "sortDirection": {"asc"}}
@@ -290,7 +298,7 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 		wanted[w.Comment] = true
 	}
 	held := map[string]bool{}
-	var remove []activity
+	var remove []listed
 	ours := 0
 	for _, x := range have {
 		if !strings.HasPrefix(x.Comment, mine) {

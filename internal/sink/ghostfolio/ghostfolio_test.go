@@ -83,7 +83,21 @@ func (f *fakeGhostfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		skip, _ := strconv.Atoi(q.Get("skip"))
 		take, _ := strconv.Atoi(q.Get("take"))
 		page := of[min(skip, len(of)):min(skip+take, len(of))]
-		reply(map[string]any{"activities": page, "count": len(of)})
+		// Ghostfolio lists an activity's tags as objects, not as the ids
+		// the import takes.
+		listed := make([]map[string]any, 0, len(page))
+		for _, a := range page {
+			b, _ := json.Marshal(a)
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			tags := []map[string]string{}
+			for _, id := range a.Tags {
+				tags = append(tags, map[string]string{"id": id, "name": "tag " + id, "userId": "u"})
+			}
+			m["tags"] = tags
+			listed = append(listed, m)
+		}
+		reply(map[string]any{"activities": listed, "count": len(of)})
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/activities/"):
 		id := strings.TrimPrefix(r.URL.Path, "/api/v1/activities/")
 		for i, a := range f.activities {
@@ -206,6 +220,30 @@ func TestARunWithNothingNewWritesNothing(t *testing.T) {
 	res, err := Ghostfolio{}.PushHistory(ctx, cfg, d, accounts)
 	if err != nil || res.Written != 0 || res.Unchanged != 3 || f.imports != imports || f.deletes != 0 {
 		t.Fatalf("%+v %v imports %d deletes %d", res, err, f.imports-imports, f.deletes)
+	}
+}
+
+func TestACopiedTradeIsUnchangedOnTheNextRun(t *testing.T) {
+	f, cfg := setup(t)
+	d := history()
+	h := d.history["etoro"]
+	h.Rows[0].Copied = true
+	d.history["etoro"] = h
+	if _, err := (Ghostfolio{}).PushHistory(ctx, cfg, d, accounts); err != nil {
+		t.Fatal(err)
+	}
+	tagged := 0
+	for _, a := range f.activities {
+		if len(a.Tags) == 1 && a.Tags[0] == copyTag.ID {
+			tagged++
+		}
+	}
+	if tagged != 1 {
+		t.Fatalf("tagged %d of %+v", tagged, f.activities)
+	}
+	res, err := Ghostfolio{}.PushHistory(ctx, cfg, d, accounts)
+	if err != nil || res.Written != 0 || res.Unchanged != 3 {
+		t.Fatalf("%+v %v", res, err)
 	}
 }
 
