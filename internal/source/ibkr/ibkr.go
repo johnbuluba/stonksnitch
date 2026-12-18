@@ -64,7 +64,7 @@ func (ibkr) Schema() source.Schema {
 	return source.Schema{
 		Settings: []source.Field{
 			{Name: "query_id", Required: true, Help: "ID of the Activity Flex Query"},
-			{Name: "opened_on", Help: "YYYY-MM-DD the account was opened; the first sync reads from there"},
+			{Name: "opened_on", Help: "YYYY-MM-DD the account was opened; the history is read from there"},
 			{Name: "base_url", Help: "Flex Web Service address, for testing"},
 		},
 		Secrets: []source.Field{{Name: "token", Required: true, Help: "Flex Web Service token"}},
@@ -104,6 +104,31 @@ func windows(since time.Time, openedOn string, yesterday time.Time) ([]window, e
 	return out, nil
 }
 
+// backfill is what lies between the day the account was opened and the
+// oldest stored statement: opened_on set after the first sync, which read
+// only the last year. Newest first, so that what is stored stays without a
+// hole when a request fails half-way: the next sync goes on from there.
+func backfill(ctx context.Context, st source.RawStore, openedOn string) ([]window, error) {
+	opened, err := time.Parse(time.DateOnly, openedOn)
+	if err != nil {
+		return nil, source.Errorf(source.ClassConfig, "setting opened_on %q is not a date like 2021-03-01", openedOn)
+	}
+	oldest, ok, err := st.EarliestStart(ctx, endpoint)
+	if err != nil || !ok {
+		return nil, err
+	}
+	var out []window
+	for to := oldest.AddDate(0, 0, -1); !to.Before(opened); {
+		from := to.AddDate(0, 0, -(maxWindowDays - 1))
+		if from.Before(opened) {
+			from = opened
+		}
+		out = append(out, window{from, to})
+		to = from.AddDate(0, 0, -1)
+	}
+	return out, nil
+}
+
 func dateOf(t time.Time) time.Time {
 	y, m, d := t.Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
@@ -134,6 +159,13 @@ func (ibkr) Collect(ctx context.Context, conn source.Connection, since time.Time
 	wins, err := windows(since, conn.Settings["opened_on"], yesterday)
 	if err != nil {
 		return err
+	}
+	if !since.IsZero() && conn.Settings["opened_on"] != "" {
+		gap, err := backfill(ctx, st, conn.Settings["opened_on"])
+		if err != nil {
+			return err
+		}
+		wins = append(gap, wins...)
 	}
 
 	f := fetcher{client: client, token: token, redact: redact}

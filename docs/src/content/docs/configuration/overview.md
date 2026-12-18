@@ -64,7 +64,7 @@ connections:
     interval: 6h
     settings:
       query_id: "123456"
-      # opened_on: "2021-03-01"      # read the whole history on the first sync
+      # opened_on: "2021-03-01"      # read the whole history from that day
       # key_expires_on: "2027-12-01" # warns 14 days before the token expires
     secrets:
       token: IBKR_FLEX_TOKEN

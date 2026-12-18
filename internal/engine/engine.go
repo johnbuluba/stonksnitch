@@ -33,6 +33,7 @@ type DB interface {
 	LastOK(ctx context.Context, connection string) (*time.Time, error)
 	AddRaw(ctx context.Context, runID int64, doc store.RawDocument) (id int64, isNew bool, err error)
 	HasRaw(ctx context.Context, connection, endpoint string, periodStart, periodEnd time.Time) (bool, error)
+	EarliestRaw(ctx context.Context, connection, endpoint string) (*time.Time, error)
 	RawCount(ctx context.Context, connection string) (int, error)
 	ConsecutiveFailures(ctx context.Context, connection string) (int, error)
 	// LockConnection takes the cross-process lock of a connection; ok is
@@ -356,6 +357,17 @@ func (r *rawStore) Has(ctx context.Context, endpoint string, periodStart, period
 		return false, source.Classify(source.ClassInternal, err)
 	}
 	return found, nil
+}
+
+func (r *rawStore) EarliestStart(ctx context.Context, endpoint string) (time.Time, bool, error) {
+	day, err := r.db.EarliestRaw(ctx, r.connection, endpoint)
+	if err != nil {
+		return time.Time{}, false, source.Classify(source.ClassInternal, err)
+	}
+	if day == nil {
+		return time.Time{}, false, nil
+	}
+	return *day, true, nil
 }
 
 func (e *Engine) run(ctx context.Context, c *connection) error {

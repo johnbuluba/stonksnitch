@@ -114,6 +114,37 @@ func TestAddRawDifferentEndpointIsNew(t *testing.T) {
 	}
 }
 
+func TestEarliestRaw(t *testing.T) {
+	s := testStore(t)
+	r := startRun(t, s, "c")
+	if got, err := s.EarliestRaw(ctx, "c", "flex"); err != nil || got != nil {
+		t.Fatalf("nothing stored: %v, %v", got, err)
+	}
+	for i, from := range []time.Time{
+		time.Date(2025, 12, 17, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+	} {
+		to := from.AddDate(0, 0, 6)
+		d := doc("c", "flex", []byte{byte('a' + i)})
+		d.PeriodStart, d.PeriodEnd = &from, &to
+		if _, _, err := s.AddRaw(ctx, r, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another connection's and another endpoint's documents do not count.
+	older := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, d := range []RawDocument{doc("other", "flex", []byte("o")), doc("c", "trades", []byte("t"))} {
+		d.PeriodStart, d.PeriodEnd = &older, &older
+		if _, _, err := s.AddRaw(ctx, startRun(t, s, d.Connection), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.EarliestRaw(ctx, "c", "flex")
+	if err != nil || got == nil || !got.Equal(time.Date(2025, 12, 17, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("EarliestRaw = %v, %v; want 2025-12-17", got, err)
+	}
+}
+
 func TestHasRaw(t *testing.T) {
 	s := testStore(t)
 	r := startRun(t, s, "c")

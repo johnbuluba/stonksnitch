@@ -57,6 +57,9 @@ type RawStore interface {
 	Add(ctx context.Context, doc RawDocument) (isNew bool, err error)
 	// Has reports whether a document of that endpoint and exact period is stored.
 	Has(ctx context.Context, endpoint string, periodStart, periodEnd time.Time) (bool, error)
+	// EarliestStart is the first day any stored document of that endpoint
+	// covers; false when none covers a period.
+	EarliestStart(ctx context.Context, endpoint string) (time.Time, bool, error)
 }
 
 // Source is a broker module.

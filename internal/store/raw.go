@@ -163,6 +163,23 @@ func (s *Store) HasRaw(ctx context.Context, connection, endpoint string, periodS
 	return found, nil
 }
 
+// EarliestRaw is the first day a stored document of that endpoint covers,
+// nil when none covers a period.
+func (s *Store) EarliestRaw(ctx context.Context, connection, endpoint string) (*time.Time, error) {
+	var day *time.Time
+	err := s.db.NewRaw(`
+		SELECT min(period_start) FROM raw_documents WHERE connection = ? AND endpoint = ?`,
+		connection, endpoint).Scan(ctx, &day)
+	if err != nil {
+		return nil, fmt.Errorf("store: earliest raw: %w", err)
+	}
+	if day != nil {
+		d := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+		day = &d
+	}
+	return day, nil
+}
+
 // ListRaw returns stored documents without their content, newest first.
 // An empty connection or endpoint matches all.
 func (s *Store) ListRaw(ctx context.Context, connection, endpoint string, limit int) ([]RawDocument, error) {

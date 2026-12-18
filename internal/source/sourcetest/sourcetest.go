@@ -15,6 +15,8 @@ type Store struct {
 	Docs []source.RawDocument
 	// HasPeriods answers Has: endpoints listed here are reported as stored.
 	HasEndpoints map[string]bool
+	// Earliest answers Earliest: the first day stored per endpoint.
+	Earliest map[string]time.Time
 }
 
 // Add records the document; every document is new.
@@ -30,6 +32,14 @@ func (s *Store) Has(_ context.Context, endpoint string, _, _ time.Time) (bool, e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.HasEndpoints[endpoint], nil
+}
+
+// EarliestStart answers from Earliest.
+func (s *Store) EarliestStart(_ context.Context, endpoint string) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.Earliest[endpoint]
+	return d, ok, nil
 }
 
 // Endpoints returns the endpoint of every recorded document, in order.

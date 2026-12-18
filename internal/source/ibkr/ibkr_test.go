@@ -186,6 +186,52 @@ func TestCollectFirstRunBackfillsFromOpenedOn(t *testing.T) {
 	}
 }
 
+func TestCollectBackfillsBeforeTheOldestStatement(t *testing.T) {
+	// opened_on was set after the first sync had read only the last year:
+	// what lies between the day the account was opened and the oldest
+	// stored statement is read, newest first, so what is stored never has
+	// a hole even when a request fails half-way.
+	e := setup(t)
+	oldest := day(2025, 12, 17)
+	opened := oldest.AddDate(0, 0, -800)
+	e.conn.Settings["opened_on"] = opened.Format(time.DateOnly)
+	e.store.Earliest = map[string]time.Time{"flex": oldest}
+	if err := e.collect(time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	want := [][2]string{
+		{oldest.AddDate(0, 0, -365).Format("20060102"), oldest.AddDate(0, 0, -1).Format("20060102")},
+		{oldest.AddDate(0, 0, -730).Format("20060102"), oldest.AddDate(0, 0, -366).Format("20060102")},
+		{opened.Format("20060102"), oldest.AddDate(0, 0, -731).Format("20060102")},
+		{"20261203", "20261216"}, // the sync's own window
+	}
+	if len(e.flex.sends) != len(want) {
+		t.Fatalf("%d requests, want %d: %v", len(e.flex.sends), len(want), e.flex.sends)
+	}
+	for i, w := range want {
+		if q := e.flex.sends[i]; q.Get("fd") != w[0] || q.Get("td") != w[1] {
+			t.Errorf("request %d: %s – %s, want %s – %s", i, q.Get("fd"), q.Get("td"), w[0], w[1])
+		}
+	}
+}
+
+func TestCollectNoBackfillWhenTheStatementsReachOpenedOn(t *testing.T) {
+	for name, earliest := range map[string]map[string]time.Time{
+		"stored from opened_on": {"flex": day(2025, 4, 29)},
+		"nothing stored yet":    nil,
+	} {
+		e := setup(t)
+		e.conn.Settings["opened_on"] = "2025-04-29"
+		e.store.Earliest = earliest
+		if err := e.collect(time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.flex.sends) != 1 || e.flex.sends[0].Get("fd") != "20261203" {
+			t.Errorf("%s: requests %v, want only the sync's own window", name, e.flex.sends)
+		}
+	}
+}
+
 func TestBadOpenedOn(t *testing.T) {
 	e := setup(t)
 	e.conn.Settings["opened_on"] = "last year"

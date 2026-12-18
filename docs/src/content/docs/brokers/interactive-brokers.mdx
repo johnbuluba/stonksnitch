@@ -82,7 +82,7 @@ Restart stonksnitch. The first sync starts right away.
 | Setting | Required | Meaning |
 |---|---|---|
 | `query_id` | yes | the Query ID of your Activity Flex Query |
-| `opened_on` | no | the day the account was opened, as `YYYY-MM-DD`. With it, the first sync reads the whole history. Without it, the first sync reads the last 365 days. |
+| `opened_on` | no | the day the account was opened, as `YYYY-MM-DD`. With it, the whole history is read: on the first sync, or, when it is set later, on the next sync, back from the oldest statement already stored. Without it, the first sync reads the last 365 days. |
 | `key_expires_on` | no | the token's expiry date; stonksnitch warns 14 days ahead |
 
 | Secret | Meaning |
@@ -94,7 +94,8 @@ Restart stonksnitch. The first sync starts right away.
 - **Figures are a day behind.** Flex statements are complete up to the previous day's
   close.
 - **The first sync with `opened_on` takes longer**, because the history is fetched a
-  year at a time.
+  year at a time. That is also true of the sync after you add `opened_on` to a
+  connection that already has data: it fetches what lies before the oldest statement.
 - **The token expires.** When it does, the connection shows a *key problem*. Generate
   a new token, replace the environment variable, update `key_expires_on` and restart:
   with a changed key the connection is tried again at once.

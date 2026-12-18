@@ -140,6 +140,8 @@ func (d *fakeDB) AddRaw(_ context.Context, _ int64, doc store.RawDocument) (int6
 	return 1, isNew, nil
 }
 
+func (d *fakeDB) EarliestRaw(context.Context, string, string) (*time.Time, error) { return nil, nil }
+
 func (d *fakeDB) HasRaw(context.Context, string, string, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
