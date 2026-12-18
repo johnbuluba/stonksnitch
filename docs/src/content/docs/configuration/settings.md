@@ -79,11 +79,11 @@ Each entry of `sinks:` pushes the figures to another tool; see
 | Key | Meaning |
 |---|---|
 | `sinks[].name` | your name for it: lower-case letters, digits and dashes. **Required.** |
-| `sinks[].kind` | `actual`. **Required.** |
+| `sinks[].kind` | `actual` or `ghostfolio`. **Required.** |
 | `sinks[].interval` | time between runs, at least `5m`; `1h` when left out |
 | `sinks[].settings` | the sink's settings, as strings |
 | `sinks[].secrets` | each secret the sink needs, mapped to an environment variable |
-| `sinks[].accounts[].connection` | a connection whose value is sent. **Required.** |
+| `sinks[].accounts[].connection` | a connection whose figures are sent. **Required.** |
 | `sinks[].accounts[].to` | the tool's account it goes to. **Required.** |
 
 ## Durations

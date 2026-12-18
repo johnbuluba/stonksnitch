@@ -62,3 +62,15 @@ connections:
 #     accounts:
 #       - connection: etoro
 #         to: eToro
+#
+# Copy each connection's trades, dividends and fees into Ghostfolio.
+#   - name: folio
+#     kind: ghostfolio
+#     interval: 6h
+#     settings:
+#       url: http://ghostfolio:3333
+#     secrets:
+#       access_token: GHOSTFOLIO_ACCESS_TOKEN
+#     accounts:
+#       - connection: etoro
+#         to: eToro

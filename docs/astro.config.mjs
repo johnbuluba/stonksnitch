@@ -69,6 +69,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Overview', slug: 'sinks' },
 						{ label: 'Actual Budget', slug: 'sinks/actual-budget' },
+						{ label: 'Ghostfolio', slug: 'sinks/ghostfolio' },
 					],
 				},
 				{

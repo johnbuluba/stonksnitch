@@ -1,0 +1,127 @@
+---
+title: Ghostfolio
+description: Copy each broker's trades, dividends and fees into Ghostfolio, with the cash as the account's balance.
+---
+
+[Ghostfolio](https://ghostfol.io/) works out performance, dividends and allocation
+from a portfolio's activities. This sink fills a Ghostfolio account per connection
+with those activities, from the history stonksnitch has read, and keeps them up to
+date. You no longer import CSV files by hand.
+
+## What it writes
+
+| In stonksnitch | In Ghostfolio |
+|---|---|
+| Buys and sells of shares, ETFs and crypto | `BUY` and `SELL`, with the trade's fee |
+| Dividends | `DIVIDEND`, with the tax withheld on the same holding and day as its fee |
+| Fees (overnight fees, stamp duty, spreads) | `FEE` |
+| Money back and interest | `INTEREST`, as Ghostfolio has no negative fee |
+| A closed CFD | its result on the day it closed: `INTEREST` for a profit, `FEE` for a loss |
+| Deposits, withdrawals, transfers, exchanges | nothing: they are part of the account's **cash balance** |
+
+Every run also sets the account's cash balance for the day: the cash at the broker
+plus what open CFDs are worth. The account's total in Ghostfolio is then the
+connection's value in stonksnitch.
+
+Prices are in the currency the broker charged, and Ghostfolio converts them. A trade
+in dollars on a London listing is sent in dollars, which Ghostfolio turns into pence.
+
+### Instruments
+
+Each instrument is looked up in Ghostfolio by its ISIN, which finds its Yahoo listing.
+Of several listings, the one in the instrument's own currency wins, then the home
+listing over a foreign exchange. An instrument without an ISIN, or one that Ghostfolio
+doesn't know, becomes a manual instrument of the sink's making. It is priced as the
+broker valued it on the days stonksnitch saw it held.
+
+The connection's fees and interest go on a manual instrument called
+`<connection>: fees and interest`, and its CFD results on `<connection>: results of CFDs`.
+
+### CFDs are results, not holdings
+
+A CFD can be leveraged or short, and the broker reports the margin put up, not the
+size of the position. Ghostfolio has no activity for either. Sent as trades, CFDs
+would show holdings several times their real worth, and shorts as negative
+quantities. So a closed CFD becomes one activity for what it gained or lost, and an
+open one counts as cash. Your totals and income stay right, but CFDs don't appear
+as holdings or in the allocation charts.
+
+### Copy trading is combined
+
+Copying another trader on eToro makes many small trades, often several per instrument
+a day. Ghostfolio works out the whole portfolio from its activities, and tens of
+thousands of them make it slow, or run it out of memory. So what was done through a
+copy is combined: one activity per account, kind, instrument, currency and day, at
+the average price. Your own trades stay one activity each. Combined activities carry
+the tag **Copy trading**, so you can filter them.
+
+## Keeping it in sync
+
+Each activity's comment holds the sink's name for it and a short hash of what it says,
+such as `stonksnitch:etoro:…#3f9a…`. On each run the sink lists the account's
+activities, adds the ones that are missing and removes its own ones that have changed
+or are gone. A changed activity is removed and added again.
+
+- **Activities you enter yourself are never touched**, in the same account or any other.
+- **It stops instead of emptying the account.** A run that would remove more than half
+  of the sink's activities (and more than 100) is refused, as that looks like lost
+  history rather than changed history. To copy an account afresh, delete it in
+  Ghostfolio; the next run makes it again.
+- **Nothing is removed while stonksnitch rebuilds its figures**, as they are incomplete
+  then.
+- **A long first run carries on.** The first copy of a long history can take many
+  minutes. Activities go in batches of 500, and a run that stops part way is carried
+  on by the next one.
+
+## What you need
+
+1. **Ghostfolio's access token.** It's the security token Ghostfolio showed when the
+   user was made, the one you sign in with. The sink signs in with it too. The user needs to be allowed to create activities, as every
+   user is on a self-hosted instance.
+2. **Enough memory for Ghostfolio.** Node.js gives Ghostfolio about 1 GiB of heap by
+   default, which a few thousand activities exceed while it works out a portfolio.
+   For a history of that size, give it more: `NODE_OPTIONS=--max-old-space-size=3072`
+   and a 4 GiB memory limit.
+3. **Configure the sink:**
+
+   ```yaml
+   sinks:
+     - name: folio
+       kind: ghostfolio
+       interval: 6h
+       settings:
+         url: http://ghostfolio:3333
+       secrets:
+         access_token: GHOSTFOLIO_ACCESS_TOKEN
+       accounts:
+         - connection: etoro
+           to: eToro
+         - connection: ibkr
+           to: Interactive Brokers
+   ```
+
+   and set `GHOSTFOLIO_ACCESS_TOKEN` in the environment.
+
+| Setting | Meaning |
+|---|---|
+| `url` | where Ghostfolio answers. **Required.** |
+
+| Secret | Meaning |
+|---|---|
+| `access_token` | the Ghostfolio user's access (security) token. **Required.** |
+
+`to` is the Ghostfolio account's name, or its id when two accounts share a name. An
+account that doesn't exist yet is made, in your
+[base currency](/stonksnitch/configuration/base-currency/).
+
+## Good to know
+
+- **Splits.** Ghostfolio has no split activity, and Yahoo's past prices are adjusted
+  for splits. The brokers adjust the positions a split touches, so holdings come out
+  right. A holding bought and sold entirely before a split is valued against the
+  adjusted prices, though, so the history chart dips over that stretch.
+- **Some rows are left out.** A trade without an instrument or without a quantity, or
+  a fee charged in another currency than its trade, can't be expressed in Ghostfolio.
+  The trade is still sent, without the fee.
+- **It is slower than the other sinks.** A run reads the whole history and lists the
+  account's activities, so an interval of a few hours suits it better than `5m`.
