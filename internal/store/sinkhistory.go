@@ -63,6 +63,9 @@ type SinkHistory struct {
 	// Prices are the prices of the instruments held as assets, one per
 	// instrument and day.
 	Prices []SinkPrice
+	// Held lists the symbols of the positions on Day, as the broker spells
+	// them, sorted.
+	Held []string
 }
 
 // instrumentKey is the SQL for SinkRow.Instrument of instrument i.
@@ -73,7 +76,7 @@ const instrumentKey = `CASE WHEN coalesce(i.isin, '') <> '' THEN i.isin
 // so that the rows, the cash and the prices agree with each other. It
 // returns ErrRebuilding while the figures are being rebuilt.
 func (s *Store) SinkHistory(ctx context.Context, connection string) (SinkHistory, error) {
-	h := SinkHistory{Connection: connection, Rows: []SinkRow{}, Prices: []SinkPrice{}}
+	h := SinkHistory{Connection: connection, Rows: []SinkRow{}, Prices: []SinkPrice{}, Held: []string{}}
 	opts := &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 	err := s.db.RunInTx(ctx, opts, func(ctx context.Context, tx bun.Tx) error {
 		var rebuilding bool
@@ -118,6 +121,13 @@ func (s *Store) SinkHistory(ctx context.Context, connection string) (SinkHistory
 		}
 		if len(cash) == 1 && cash[0].Day != "" {
 			h.Day, h.Cash = cash[0].Day, cash[0].Cash
+		}
+		if err := tx.NewRaw(`
+			WITH latest AS (SELECT account_id, max(day) AS day FROM snapshot_days WHERE connection = ? GROUP BY account_id)
+			SELECT DISTINCT p.symbol FROM latest l
+			JOIN position_snapshots p ON p.connection = ? AND p.account_id = l.account_id AND p.day = l.day
+			WHERE p.symbol <> '' ORDER BY p.symbol`, connection, connection).Scan(ctx, &h.Held); err != nil {
+			return err
 		}
 		return tx.NewRaw(`
 			SELECT DISTINCT ON (instrument, p.day) `+instrumentKey+` AS instrument, p.day::text AS day,

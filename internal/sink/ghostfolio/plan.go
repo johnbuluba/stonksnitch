@@ -76,6 +76,9 @@ type group struct {
 	money decimal.Decimal
 	// opened and closed say whether a contract's two rows were seen.
 	opened, closed bool
+	// symbol is an option's symbol, which is still held while held says
+	// so.
+	symbol string
 }
 
 type planner struct {
@@ -108,7 +111,8 @@ func key(r store.SinkRow, kind, inst string) string {
 }
 
 // own sends money in or out of the account that is not a holding: a fee,
-// money back, interest, a contract's dividend.
+// money back, interest, a contract's dividend. They are added up per day:
+// one by one, an overnight fee of a few cents says nothing.
 func (p *planner) own(r store.SinkRow, which string, amount decimal.Decimal) {
 	if amount.IsZero() {
 		return
@@ -117,8 +121,15 @@ func (p *planner) own(r store.SinkRow, which string, amount decimal.Decimal) {
 	if amount.IsNegative() {
 		typ = model.Fee
 	}
-	g := p.get(key(r, which+":"+typ, ""), r, typ)
+	k := key(r, which+":"+typ, "")
+	if !r.Copied {
+		k = r.Account + ":day:" + which + ":" + typ + ":" + r.Currency + ":" + r.Time[:10]
+	}
+	g := p.get(k, r, typ)
 	g.Own, g.Instrument = which, ""
+	if !r.Copied {
+		g.Date = r.Time[:10] + "T00:00:00Z"
+	}
 	g.money = g.money.Add(amount.Abs())
 }
 
@@ -140,11 +151,24 @@ func (p *planner) contract(r store.SinkRow, amount decimal.Decimal) {
 	}
 }
 
-// planHistory turns a connection's rows into Ghostfolio activities.
-// Deposits, withdrawals, transfers and exchanges are left to the account's
-// cash balance; a split needs nothing, as the brokers adjust the positions
-// it touches.
-func planHistory(rows []store.SinkRow) plan {
+// derivative adds a trade of an option or a future that has no instrument
+// to merge with: like a contract, it becomes its result once it is no
+// longer held, sold or expired.
+func (p *planner) derivative(r store.SinkRow, amount decimal.Decimal) {
+	g := p.get(r.Account+":option:"+r.Ticker, r, "")
+	g.Own, g.Instrument, g.symbol = ownCFD, "", r.Ticker
+	g.money = g.money.Add(amount)
+	if f, _ := fee(r); !f.IsZero() {
+		g.money = g.money.Sub(f)
+	}
+	g.opened, g.Date, g.Currency, g.Copied = true, r.Time, r.Currency, r.Copied
+}
+
+// planHistory turns a connection's rows into Ghostfolio activities; held
+// names the symbols the connection holds now. Deposits, withdrawals,
+// transfers and exchanges are left to the account's cash balance; a split
+// needs nothing, as the brokers adjust the positions it touches.
+func planHistory(held map[string]bool, rows []store.SinkRow) plan {
 	p := &planner{groups: map[string]*group{}, dividend: map[string]string{}, skipped: map[string]int{}}
 	var taxes []store.SinkRow
 	for _, r := range rows {
@@ -156,6 +180,10 @@ func planHistory(rows []store.SinkRow) plan {
 				continue
 			}
 			qty, _ := num(r.Quantity)
+			if r.Instrument == "" && (r.AssetClass == model.Option || r.AssetClass == model.Future) && r.Ticker != "" {
+				p.derivative(r, amount)
+				continue
+			}
 			if r.Instrument == "" {
 				p.skipped["trade without instrument"]++
 				continue
@@ -171,7 +199,12 @@ func planHistory(rows []store.SinkRow) plan {
 			}
 			f, ok := fee(r)
 			if !ok {
-				p.skipped["fee in another currency"]++
+				// Ghostfolio takes a trade's fee in the trade's currency:
+				// one in another goes on its own.
+				charged, _ := num(r.Fee)
+				own := r
+				own.ExternalID, own.Currency = r.ExternalID+":fee", r.FeeCurrency
+				p.own(own, ownFees, charged.Abs().Neg())
 			}
 			g := p.get(key(r, r.Type, r.Instrument), r, r.Type)
 			g.Quantity = g.Quantity.Add(qty.Abs())
@@ -221,6 +254,11 @@ func planHistory(rows []store.SinkRow) plan {
 			continue
 		}
 		switch {
+		case g.symbol != "" && held[g.symbol]:
+			p.skipped["open option"]++
+			continue
+		case g.symbol != "":
+			// An option no longer held is over: its result is final.
 		case !g.closed:
 			p.skipped["open CFD"]++
 			continue
@@ -293,4 +331,13 @@ func taxKey(r store.SinkRow) string {
 		copied = "copy"
 	}
 	return r.Account + "|" + r.Instrument + "|" + r.Time[:10] + "|" + r.Currency + "|" + copied
+}
+
+// heldOf is the set of symbols a history says are held now.
+func heldOf(h store.SinkHistory) map[string]bool {
+	held := make(map[string]bool, len(h.Held))
+	for _, s := range h.Held {
+		held[s] = true
+	}
+	return held
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/johnbuluba/stonksnitch/internal/sink"
 	"github.com/johnbuluba/stonksnitch/internal/store"
@@ -157,6 +158,11 @@ func history() *fakeData {
 
 var accounts = []sink.Account{{Connection: "etoro", To: "eToro"}}
 
+// dayAfter is a time n days after 2020-01-01: fees are added up per day.
+func dayAfter(n int) string {
+	return time.Date(2020, 1, 1, 10, 0, 0, 0, time.UTC).AddDate(0, 0, n).Format("2006-01-02T15:04:05Z")
+}
+
 func TestFirstRunCopiesTheHistory(t *testing.T) {
 	f, cfg := setup(t)
 	res, err := Ghostfolio{}.PushHistory(ctx, cfg, history(), accounts)
@@ -233,7 +239,7 @@ func TestRefusesToRemoveMostOfTheHistory(t *testing.T) {
 	f, cfg := setup(t)
 	var rows []store.SinkRow
 	for i := range 300 {
-		rows = append(rows, row(strconv.Itoa(i), "2025-01-02T10:00:00Z", "FEE", "", "", "", "", "USD", "-"+strconv.Itoa(i+1)))
+		rows = append(rows, row(strconv.Itoa(i), dayAfter(i), "FEE", "", "", "", "", "USD", "-"+strconv.Itoa(i+1)))
 	}
 	d := &fakeData{history: map[string]store.SinkHistory{"etoro": {Connection: "etoro", Rows: rows}}}
 	if _, err := (Ghostfolio{}).PushHistory(ctx, cfg, d, accounts); err != nil {
@@ -265,7 +271,7 @@ func TestImportsInBatches(t *testing.T) {
 	f, cfg := setup(t)
 	var rows []store.SinkRow
 	for i := range 1200 {
-		rows = append(rows, row(strconv.Itoa(i), "2025-01-02T10:00:00Z", "INTEREST", "", "", "", "", "USD", strconv.Itoa(i+1)))
+		rows = append(rows, row(strconv.Itoa(i), dayAfter(i), "INTEREST", "", "", "", "", "USD", strconv.Itoa(i+1)))
 	}
 	d := &fakeData{history: map[string]store.SinkHistory{"etoro": {Connection: "etoro", Rows: rows}}}
 	res, err := Ghostfolio{}.PushHistory(ctx, cfg, d, accounts)

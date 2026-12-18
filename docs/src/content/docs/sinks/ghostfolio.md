@@ -14,9 +14,10 @@ date. You no longer import CSV files by hand.
 |---|---|
 | Buys and sells of shares, ETFs and crypto | `BUY` and `SELL`, with the trade's fee |
 | Dividends | `DIVIDEND`, with the tax withheld on the same holding and day as its fee |
-| Fees (overnight fees, stamp duty, spreads) | `FEE` |
-| Money back and interest | `INTEREST`, as Ghostfolio has no negative fee |
+| Fees (overnight fees, stamp duty, spreads) | `FEE`, one per day |
+| Money back and interest | `INTEREST`, one per day, as Ghostfolio has no negative fee |
 | A closed CFD | its result on the day it closed: `INTEREST` for a profit, `FEE` for a loss |
+| An option no longer held | its result on its last trade: `INTEREST` for a profit, `FEE` for a loss |
 | Deposits, withdrawals, transfers, exchanges | nothing: they are part of the account's **cash balance** |
 
 Every run also sets the account's cash balance for the day: the cash at the broker
@@ -35,9 +36,10 @@ doesn't know, becomes a manual instrument of the sink's making. It is priced as 
 broker valued it on the days stonksnitch saw it held.
 
 The connection's fees and interest go on a manual instrument called
-`<connection>: fees and interest`, and its CFD results on `<connection>: results of CFDs`.
+`<connection>: fees and interest`, and the results of its CFDs and options on
+`<connection>: results of CFDs and options`.
 
-### CFDs are results, not holdings
+### CFDs and options are results, not holdings
 
 A CFD can be leveraged or short, and the broker reports the margin put up, not the
 size of the position. Ghostfolio has no activity for either. Sent as trades, CFDs
@@ -46,7 +48,10 @@ quantities. So a closed CFD becomes one activity for what it gained or lost, and
 open one counts as cash. Your totals and income stay right, but CFDs don't appear
 as holdings or in the allocation charts.
 
-### Copy trading is combined
+Options that stonksnitch can't tie to an instrument are treated the same way. Once an
+option is no longer held, sold or expired, its trades become one result.
+
+### Small and copied activities are combined
 
 Copying another trader on eToro makes many small trades, often several per instrument
 a day. Ghostfolio works out the whole portfolio from its activities, and tens of
@@ -54,6 +59,9 @@ thousands of them make it slow, or run it out of memory. So what was done throug
 copy is combined: one activity per account, kind, instrument, currency and day, at
 the average price. Your own trades stay one activity each. Combined activities carry
 the tag **Copy trading**, so you can filter them.
+
+Fees, money back and interest are added up per day too, as an overnight fee of a few
+cents says nothing on its own.
 
 ## Keeping it in sync
 
@@ -120,8 +128,9 @@ account that doesn't exist yet is made, in your
   for splits. The brokers adjust the positions a split touches, so holdings come out
   right. A holding bought and sold entirely before a split is valued against the
   adjusted prices, though, so the history chart dips over that stretch.
-- **Some rows are left out.** A trade without an instrument or without a quantity, or
-  a fee charged in another currency than its trade, can't be expressed in Ghostfolio.
-  The trade is still sent, without the fee.
+- **Some rows are left out.** A trade without an instrument or without a quantity
+  can't be expressed in Ghostfolio. A fee charged in another currency than its trade
+  goes in as a fee of its own, as Ghostfolio takes a trade's fee in the trade's
+  currency only.
 - **It is slower than the other sinks.** A run reads the whole history and lists the
   account's activities, so an interval of a few hours suits it better than `5m`.

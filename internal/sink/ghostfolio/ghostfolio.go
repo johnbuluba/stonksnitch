@@ -273,7 +273,7 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 	if err != nil {
 		return res, err
 	}
-	p := planHistory(h.Rows)
+	p := planHistory(heldOf(h), h.Rows)
 	symbols, err := c.symbols(ctx, p.Activities)
 	if err != nil {
 		return res, err
@@ -480,7 +480,7 @@ func own(connection, base string, p planned, prices []store.SinkPrice) assetProf
 			Currency: base, Name: connection + ": fees and interest", MarketData: []marketPrice{}}
 	case ownCFD:
 		return assetProfile{Symbol: uuid.NewSHA1(namespace, []byte(connection+":cfd")).String(), DataSource: "MANUAL",
-			Currency: base, Name: connection + ": results of CFDs", MarketData: []marketPrice{}}
+			Currency: base, Name: connection + ": results of CFDs and options", MarketData: []marketPrice{}}
 	}
 	currency := p.InstrumentCurrency
 	if currency == "" {
