@@ -296,14 +296,24 @@ var activities = map[string]activity{
 	// deposit, the withdrawal, the trade) or none moved.
 	// More money put into an open position: it is in what the sheet of
 	// closed positions (and the API) gives as paid for the position.
-	"edit stop loss":            {""},
-	"deposit conversion fee":    {""},
-	"withdrawal conversion fee": {""},
+	"edit stop loss": {""},
 
 	"start copy":                {""},
 	"stop copy":                 {""},
 	"account balance to mirror": {""},
 	"mirror balance to account": {""},
+}
+
+// conversionFees are told beside the deposit, withdrawal or transfer whose
+// currency was converted, at the same time, and move no money of the
+// account: the deposit is what arrived after the fee, the withdrawal and
+// the transfer what left before it. Each is the fee of that row.
+var conversionFees = map[string]bool{"deposit conversion fee": true, "withdrawal conversion fee": true}
+
+// conversionFee is a conversion fee waiting for the row it belongs to.
+type conversionFee struct {
+	label string
+	fee   decimal.Decimal
 }
 
 // statement turns the activity sheet into transactions. Every one is
@@ -401,10 +411,30 @@ func statement(content []byte, env source.Env) (model.Records, error) {
 		about(&x, h, h.kind, false)
 		recs.Transactions = append(recs.Transactions, x)
 	}
+	fees := map[string]*conversionFee{} // by the time they were told at
+	for n, row := range rows.rows {
+		label := rows.get(row, "Type")
+		if !conversionFees[strings.ToLower(label)] {
+			continue
+		}
+		d, err := source.Need(rows.get(row, "Amount"))
+		if err != nil {
+			return recs, fmt.Errorf("activity row %d (%s): amount: %w", n+2, label, err)
+		}
+		when := rows.get(row, "Date")
+		if f := fees[when]; f != nil {
+			f.fee = f.fee.Add(d.Abs())
+		} else {
+			fees[when] = &conversionFee{label: label, fee: d.Abs()}
+		}
+	}
 	for n, row := range rows.rows {
 		label := rows.get(row, "Type")
 		if label == "" && rows.get(row, "Date") == "" {
 			continue // an empty line
+		}
+		if conversionFees[strings.ToLower(label)] {
+			continue // the fee of the row beside it
 		}
 		what := fmt.Sprintf("activity row %d (%s)", n+2, label)
 		kind := strings.ToLower(label)
@@ -515,8 +545,15 @@ func statement(content []byte, env source.Env) (model.Records, error) {
 			if x.Type == model.Deposit || x.Type == model.Withdrawal || x.Type == model.Transfer || x.Type == model.Interest {
 				x.Instrument, x.Symbol, x.Name, x.ISIN, x.AssetClass, x.Copied = model.InstrumentRef{}, "", "", "", "", false
 			}
+			if f := fees[rows.get(row, "Date")]; f != nil && (x.Type == model.Deposit || x.Type == model.Withdrawal || x.Type == model.Transfer) {
+				x.Fee, x.FeeCurrency = decimal.NewNullDecimal(f.fee), accountCurrency
+				delete(fees, rows.get(row, "Date"))
+			}
 		}
 		recs.Transactions = append(recs.Transactions, x)
+	}
+	for _, f := range fees {
+		recs.Skip(f.label + " without the money it converted")
 	}
 	// Newest first. A symbol can stand for one ISIN in 2022 and another
 	// today; the instrument the API holds under that symbol takes the ISIN

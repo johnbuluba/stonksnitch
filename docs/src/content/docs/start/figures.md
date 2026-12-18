@@ -74,7 +74,8 @@ Each broker's own notion of an amount is kept. For Interactive Brokers and Freed
 the amount of a trade is the price paid or received **without** the commission (which
 is in `fee`). For eToro the amount of a closing trade is what came back, the result
 included. For Trading 212 it is what the trade moved in the account, **with** the fees
-(which are also shown in `fee`).
+(which are also shown in `fee`). An eToro deposit, withdrawal or transfer carries its
+currency conversion fee in `fee`, **outside** the amount.
 :::
 
 A row whose type is not known is kept as `OTHER` with the broker's own label, and

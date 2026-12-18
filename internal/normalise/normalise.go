@@ -23,7 +23,7 @@ import (
 // Version is the version of the mappings. Raising it makes every stored
 // document be read again, which is how a corrected mapping reaches data
 // that was already stored.
-const Version = 5
+const Version = 6
 
 // emptyGraceDays is how long an account that reports nothing is still
 // shown as it last was. An empty answer is what a broker sends when its

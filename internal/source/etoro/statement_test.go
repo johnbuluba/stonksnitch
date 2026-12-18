@@ -156,7 +156,7 @@ func TestStatementMoneyRows(t *testing.T) {
 	if len(sums) != len(want) || counts[model.Dividend] != 3 || counts[model.Fee] != 4 {
 		t.Errorf("types %v, counts %v", sums, counts)
 	}
-	if recs.Unknown != 1 || recs.Skipped["Deposit Conversion Fee"] != 1 || recs.Skipped["Start Copy"] != 1 {
+	if recs.Unknown != 1 || recs.Skipped["Deposit Conversion Fee"] != 0 || recs.Skipped["Start Copy"] != 1 {
 		t.Errorf("unknown %d, skipped %v", recs.Unknown, recs.Skipped)
 	}
 	// Two rows that say the same are two payments, each with its own id,
@@ -184,6 +184,47 @@ func TestStatementMoneyRows(t *testing.T) {
 	// Plain money names no instrument.
 	if dep := byID(t, recs, "stmt:deposit::20260102T090000:550"); dep.Instrument.Known() || dep.AssetClass != "" {
 		t.Errorf("deposit %+v", dep)
+	}
+}
+
+func TestStatementConversionFeeIsTheFeeOfTheMoneyItConverted(t *testing.T) {
+	// A conversion fee moves no money of the account: the deposit is what
+	// arrived after it, the withdrawal and the transfer what left before
+	// it. It is the fee of the row it shares its time with.
+	recs := statementRecs(t,
+		act("02/01/2026 09:00:00", "Deposit", "500.00 EUR CreditCard", "550", "-", "-", "-"),
+		act("02/01/2026 09:00:00", "Deposit Conversion Fee", "-", "-2.5", "-", "-", "-"),
+		act("03/01/2026 09:00:00", "Deposit Conversion Fee", "-", "-1.5", "-", "-", "-"),
+		act("03/01/2026 09:00:00", "Transfer: EUR > USD", "USD", "110", "-", "-", "-"),
+		act("14/01/2026 12:00:00", "Withdraw Request", "-", "-100", "-", "-", "-"),
+		act("14/01/2026 12:00:00", "Withdrawal Conversion Fee", "-", "-1.25", "-", "-", "-"),
+		act("16/01/2026 12:00:00", "Transfer: USD > EUR", "EUR", "-30", "-", "-", "-"),
+		act("16/01/2026 12:00:00", "Withdrawal Conversion Fee", "-", "-0.5", "-", "-", "-"),
+		// Nothing to belong to: it stays out, and says so.
+		act("20/01/2026 12:00:00", "Deposit Conversion Fee", "-", "-9", "-", "-", "-"),
+	)
+	for id, fee := range map[string]string{
+		"stmt:deposit::20260102T090000:550":           "2.5",
+		"stmt:transfer::20260103T090000:110":          "1.5",
+		"stmt:withdraw-request::20260114T120000:-100": "1.25",
+		"stmt:transfer::20260116T120000:-30":          "0.5",
+	} {
+		x := byID(t, recs, id)
+		if !x.Fee.Valid || x.Fee.Decimal.String() != fee || x.FeeCurrency != "USD" {
+			t.Errorf("%s: fee %v %q, want %s USD", id, x.Fee, x.FeeCurrency, fee)
+		}
+	}
+	// The amounts stay what moved in the account, and no fee is a row.
+	if dep := byID(t, recs, "stmt:deposit::20260102T090000:550"); dep.Amount.Decimal.String() != "550" {
+		t.Errorf("deposit amount %s", dep.Amount.Decimal)
+	}
+	for _, x := range recs.Transactions {
+		if x.Type == model.Fee {
+			t.Errorf("conversion fee became a row: %+v", x)
+		}
+	}
+	if recs.Skipped["Deposit Conversion Fee without the money it converted"] != 1 || len(recs.Skipped) != 1 {
+		t.Errorf("skipped %v", recs.Skipped)
 	}
 }
 
