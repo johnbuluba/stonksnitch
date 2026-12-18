@@ -27,9 +27,12 @@ func statementBook(activity ...[]string) []byte {
 			{"19", "Gold (GOLD)", "Long", "10", "1", "06/01/2026 10:00:00", "21/01/2026 15:30:00", "1", "0", "0", "1", "1", "-", "-", "10", "11", "0", "0", "0", "-", "Commodities", "-"}}},
 		xlsxtest.Sheet{Name: "Account Activity", Rows: append(rows, activity...)},
 		xlsxtest.Sheet{Name: "Dividends", Rows: [][]string{
-			{"Date of Payment", "Instrument Name", "Net Dividend Received (USD)", "Position ID", "Type", "ISIN"},
-			{"15/01/2026", "Late Payer Inc", "0.5", "15", "Stocks", "US0000000005"},
-			{"03/01/2026", "Acme Old Corp", "0.1", "16", "Stocks", "US0000000009"}}},
+			{"Date of Payment", "Instrument Name", "Net Dividend Received (USD)", "Withholding Tax Amount (USD)", "Position ID", "Type", "ISIN"},
+			{"15/01/2026", "Late Payer Inc", "0.5", "0", "15", "Stocks", "US0000000005"},
+			{"03/01/2026", "Acme Old Corp", "0.1", "", "16", "Stocks", "US0000000009"},
+			{"22/01/2026", "Acme Corp", "0.7", "0.3", "11", "Stocks", "US0000000001"},
+			{"22/01/2026", "Acme Corp", "0.7", "0.3", "11", "Stocks", "US0000000001"},
+			{"23/01/2026", "Acme Corp", "0.35", "0.15", "11", "Stocks", "US0000000001"}}},
 	)
 }
 
@@ -107,7 +110,7 @@ func TestStatementTradesAreTheTradesTheAPIReports(t *testing.T) {
 		t.Errorf("etf %+v", etf)
 	}
 	// Nothing says which way position 14 went: left to the API.
-	if len(recs.Skipped) != 1 {
+	if recs.Skipped["Open Position of a position whose direction the statement does not give"] != 1 {
 		t.Errorf("skipped %v", recs.Skipped)
 	}
 	for _, x := range recs.Transactions {
@@ -223,8 +226,49 @@ func TestStatementConversionFeeIsTheFeeOfTheMoneyItConverted(t *testing.T) {
 			t.Errorf("conversion fee became a row: %+v", x)
 		}
 	}
-	if recs.Skipped["Deposit Conversion Fee without the money it converted"] != 1 || len(recs.Skipped) != 1 {
+	if recs.Skipped["Deposit Conversion Fee without the money it converted"] != 1 {
 		t.Errorf("skipped %v", recs.Skipped)
+	}
+}
+
+func TestStatementDividendWithholdingTax(t *testing.T) {
+	// The activity tells a dividend as it arrived, after tax; the
+	// dividends sheet tells the tax. The dividend is shown as paid before
+	// tax, with the tax as a row of its own, so the two add up to what
+	// arrived. Rows are paired by position, day and what arrived.
+	recs := statementRecs(t,
+		act("22/01/2026 01:00:00", "Dividend", "ACME/USD", "0.7", "-", "11", "Stocks"),
+		act("22/01/2026 01:00:00", "Dividend", "ACME/USD", "0.7", "-", "11", "Stocks"),
+		// Paid on a position held short: nothing was withheld.
+		act("22/01/2026 01:00:00", "Dividend", "VOD.l/GBX", "-0.4", "-", "12", "CFD"),
+		act("15/01/2026 01:00:00", "Dividend", "LATE/USD", "0.5", "-", "15", "Stocks"),
+		// The 23 January payment of the sheet has no activity row.
+	)
+	for _, id := range []string{"stmt:dividend:11:20260122T010000:0.7", "stmt:dividend:11:20260122T010000:0.7:2"} {
+		div := byID(t, recs, id)
+		if div.Amount.Decimal.String() != "1" {
+			t.Errorf("%s: amount %s, want 1 (0.7 arrived, 0.3 withheld)", id, div.Amount.Decimal)
+		}
+		tax := byID(t, recs, id+":wht")
+		if tax.Type != model.WHT || tax.Amount.Decimal.String() != "-0.3" || !tax.Time.Equal(div.Time) ||
+			tax.Instrument.ISIN != "US0000000001" || tax.BrokerType != "Withholding Tax" || !tax.Supplementary {
+			t.Errorf("%s tax: %+v", id, tax)
+		}
+	}
+	if div := byID(t, recs, "stmt:dividend:15:20260115T010000:0.5"); div.Amount.Decimal.String() != "0.5" {
+		t.Errorf("a dividend without tax: %s", div.Amount.Decimal)
+	}
+	if short := byID(t, recs, "stmt:dividend:12:20260122T010000:-0.4"); short.Amount.Decimal.String() != "-0.4" {
+		t.Errorf("short dividend: %s", short.Amount.Decimal)
+	}
+	taxes := 0
+	for _, x := range recs.Transactions {
+		if x.Type == model.WHT {
+			taxes++
+		}
+	}
+	if taxes != 2 || recs.Skipped["Withholding Tax of a dividend that is not in the activity"] != 1 {
+		t.Errorf("%d tax rows, skipped %v", taxes, recs.Skipped)
 	}
 }
 

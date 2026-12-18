@@ -90,7 +90,7 @@ was opened.
 ### What is taken from it
 
 - Deposits, withdrawals and their fee, transfers to and from eToro Money, dividends
-  (net, as paid), interest, overnight fees and refunds, the commission of a trade where
+  and the tax withheld from them, interest, overnight fees and refunds, the commission of a trade where
   it was charged, stamp duty, adjustments and splits.
 - Every position opened and closed. A position closed in parts is a trade for each
   part. Where the API reports the same trade, the API's row is kept.
@@ -100,7 +100,9 @@ was opened.
 A currency conversion fee is the `fee` of the deposit, withdrawal or eToro Money
 transfer it was charged on. It is not a row of its own and is not in the amount: the
 deposit's amount is what reached the account after the fee, a withdrawal's or a
-transfer's what left it before. Rows that move no money (copy and mirror rows, stop
+transfer's what left it before. A dividend is recorded before tax, with the withholding tax eToro kept as its own
+`WHT` row next to it, so the two together are what was paid into the account. Rows
+that move no money (copy and mirror rows, stop
 loss edits) are left out, and counted in the log.
 
 ### Uploading again

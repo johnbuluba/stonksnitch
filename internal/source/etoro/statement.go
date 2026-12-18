@@ -304,6 +304,64 @@ var activities = map[string]activity{
 	"mirror balance to account": {""},
 }
 
+// taxQueue holds the tax the dividends sheet says was withheld, by
+// position, day of payment and what arrived; rows that say the same are
+// paired in order.
+type taxQueue map[string][]decimal.Decimal
+
+func taxKey(position, day string, arrived decimal.Decimal) string {
+	return position + "|" + day + "|" + arrived.String()
+}
+
+// withheld reads the tax withheld on each dividend; a statement without
+// that column withholds nothing.
+func withheld(book *xlsx.Book) (taxQueue, error) {
+	paid, err := readTable(book, sheetPaid, true, "Position ID")
+	if err != nil {
+		return nil, err
+	}
+	q := taxQueue{}
+	for n, row := range paid.rows {
+		text := paid.get(row, "Withholding Tax Amount (USD)")
+		if text == "" {
+			continue
+		}
+		tax, err := source.Dec(text)
+		if err != nil {
+			return nil, fmt.Errorf("dividends row %d: withholding tax: %w", n+2, err)
+		}
+		arrived, err := source.Dec(paid.get(row, "Net Dividend Received (USD)"))
+		if err != nil || !tax.IsPositive() {
+			continue
+		}
+		k := taxKey(paid.get(row, "Position ID"), paid.get(row, "Date of Payment"), arrived)
+		q[k] = append(q[k], tax)
+	}
+	return q, nil
+}
+
+// take returns the tax withheld on the dividend the activity tells at
+// that time, once.
+func (q taxQueue) take(position, when string, arrived decimal.Decimal) (decimal.Decimal, bool) {
+	day, _, _ := strings.Cut(when, " ")
+	k := taxKey(position, day, arrived)
+	if len(q[k]) == 0 {
+		return decimal.Decimal{}, false
+	}
+	tax := q[k][0]
+	q[k] = q[k][1:]
+	return tax, true
+}
+
+// left returns the taxes no dividend of the activity took.
+func (q taxQueue) left() []decimal.Decimal {
+	var out []decimal.Decimal
+	for _, taxes := range q {
+		out = append(out, taxes...)
+	}
+	return out
+}
+
 // conversionFees are told beside the deposit, withdrawal or transfer whose
 // currency was converted, at the same time, and move no money of the
 // account: the deposit is what arrived after the fee, the withdrawal and
@@ -410,6 +468,10 @@ func statement(content []byte, env source.Env) (model.Records, error) {
 		}
 		about(&x, h, h.kind, false)
 		recs.Transactions = append(recs.Transactions, x)
+	}
+	taxes, err := withheld(book)
+	if err != nil {
+		return recs, err
 	}
 	fees := map[string]*conversionFee{} // by the time they were told at
 	for n, row := range rows.rows {
@@ -549,11 +611,24 @@ func statement(content []byte, env source.Env) (model.Records, error) {
 				x.Fee, x.FeeCurrency = decimal.NewNullDecimal(f.fee), accountCurrency
 				delete(fees, rows.get(row, "Date"))
 			}
+			if x.Type == model.Dividend && paid.Valid {
+				if tax, ok := taxes.take(id, rows.get(row, "Date"), amount); ok {
+					x.Amount = decimal.NewNullDecimal(amount.Add(tax))
+					w := x
+					w.ExternalID, w.Type, w.BrokerType = key+":wht", model.WHT, "Withholding Tax"
+					w.Amount = decimal.NewNullDecimal(tax.Neg())
+					recs.Transactions = append(recs.Transactions, x, w)
+					continue
+				}
+			}
 		}
 		recs.Transactions = append(recs.Transactions, x)
 	}
 	for _, f := range fees {
 		recs.Skip(f.label + " without the money it converted")
+	}
+	for range taxes.left() {
+		recs.Skip("Withholding Tax of a dividend that is not in the activity")
 	}
 	// Newest first. A symbol can stand for one ISIN in 2022 and another
 	// today; the instrument the API holds under that symbol takes the ISIN
