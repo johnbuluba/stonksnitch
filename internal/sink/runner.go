@@ -163,8 +163,15 @@ func (r *Runner) run(ctx context.Context, c *configured, all []store.ConnectionV
 		pctx, cancel := context.WithTimeout(ctx, pushTimeout)
 		res, err = c.sink.Push(pctx, r.config(c.cfg), values)
 		cancel()
+	} else {
+		// Counted as a failure, so that the alert fires while the tool
+		// goes stale.
+		err = fmt.Errorf("nothing to send: %s", strings.Join(left, "; "))
 	}
 	took := time.Since(start)
+	if len(left) > 0 && len(values) > 0 {
+		r.log.Warn("sink left connections out", "sink", c.cfg.Name, "why", strings.Join(left, "; "))
+	}
 
 	r.mu.Lock()
 	c.st.LastRun, c.st.Written, c.st.Unchanged = now, res.Written, res.Unchanged

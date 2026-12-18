@@ -136,3 +136,15 @@ func TestRunnerSkipsSinksThatCannotBeUsed(t *testing.T) {
 }
 
 var ctx = context.Background()
+
+func TestRunnerFailsWhenNothingCanBeSent(t *testing.T) {
+	d := &fakeData{values: []store.ConnectionValue{{Connection: "etoro", Day: "2026-01-02"}}}
+	r := newRunner(t, d, budget())
+	r.RunDue(ctx, time.Now())
+	if len(fake.pushes) != 0 {
+		t.Errorf("pushes %+v", fake.pushes)
+	}
+	if st := r.Statuses()[0]; st.OK || !strings.Contains(st.Error, "nothing to send") || !strings.Contains(st.Error, "etoro has no priced value") {
+		t.Errorf("status %+v", st)
+	}
+}

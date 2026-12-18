@@ -28,7 +28,8 @@ sinks:
 
 While stonksnitch rebuilds its figures after an upgrade, they are incomplete for a
 moment, so no sink runs until the rebuild is over. A connection without a priced value
-is left out of that run, and the log says so.
+is left out of that run, and the log line `sink left connections out` names it. A run
+that has nothing to send at all counts as failed, so the alert fires.
 
 ## Watching them
 

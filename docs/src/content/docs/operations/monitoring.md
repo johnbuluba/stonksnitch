@@ -26,7 +26,7 @@ stonksnitch warns 14 days ahead, in all three places.
 
 ## Alerts
 
-Eight alerts come with the project:
+Ten alerts come with the project:
 
 | Alert | Fires when |
 |---|---|
@@ -38,6 +38,8 @@ Eight alerts come with the project:
 | `StonksnitchDown` | the service is not being scraped |
 | `StonksnitchCannotReadAnswers` | stored answers of a connection cannot be read |
 | `StonksnitchReconciliation` | positions and cash are more than 1% off the broker's own total |
+| `StonksnitchSinkFailing` | a [sink](/stonksnitch/sinks/)'s runs have failed for three hours |
+| `StonksnitchSinkUnusable` | a sink's configuration is incomplete or wrong |
 
 - **With the Helm chart** and the Prometheus Operator, set `serviceMonitor.enabled`
   and `prometheusRule.enabled` to `true`.
@@ -66,6 +68,8 @@ failure classes, **never account data, and no amount of money is ever a metric**
 | `unknown_rows{connection}` | rows kept as `OTHER` |
 | `reconciliation_difference_ratio{connection}` | what was read minus the broker's total, as a fraction |
 | `scheduler_last_tick_timestamp_seconds` | the scheduler is alive |
+| `sink_usable{sink,kind}` | 1 when a sink can run |
+| `sink_runs_total{sink,result}`, `sink_last_run_ok{sink}`, `sink_last_success_timestamp_seconds{sink}` | a sink's runs and whether the last one worked |
 | `http_requests_total{route,status}` | requests to stonksnitch itself |
 | `build_info{version}` | always 1 |
 
