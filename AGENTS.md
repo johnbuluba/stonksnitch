@@ -78,7 +78,8 @@ New brokers are the most welcome contribution. One is a single package:
    example; `etoro` shows paging and an extra statement file.
 2. Tests against invented answers in the broker's real shape: the requests sent, paging,
    failure classes, and each kind of answer mapped.
-3. A blank import in `cmd/stonksnitch/commands.go`.
+3. A blank import in `cmd/stonksnitch/commands.go`, and the kind in the `kind` enum of
+   `charts/stonksnitch/values.schema.json` (a test fails until both agree).
 4. A page in `docs/src/content/docs/brokers/` on getting a read-only key, plus the
    broker in the tables there, in `configuration/connections.md` and in the README.
 

@@ -1,0 +1,180 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "stonksnitch chart values",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "duration": {
+      "type": "string",
+      "description": "A Go duration such as 30s, 15m or 6h.",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+    },
+    "stringMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "labels": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  },
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": { "type": "string", "minLength": 1, "description": "Image repository." },
+        "tag": { "type": "string", "description": "Image tag. Defaults to the chart appVersion." },
+        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "nameOverride": { "type": "string" },
+    "fullnameOverride": { "type": "string" },
+    "existingSecret": {
+      "type": "string",
+      "description": "Name of an existing Secret whose keys become environment variables of the pod. Required: it must hold STONKSNITCH_DATABASE__URL, should hold the API tokens, and holds the broker keys."
+    },
+    "config": {
+      "type": "object",
+      "description": "stonksnitch configuration, rendered into config.yaml. `listen` is set by the chart; secrets never go here.",
+      "additionalProperties": false,
+      "properties": {
+        "base_currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$",
+          "description": "Currency the overview is valued in, as a three-letter code such as EUR."
+        },
+        "log": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "level": { "type": "string", "enum": ["debug", "info", "warn", "error"] },
+            "format": { "type": "string", "enum": ["json", "text"] }
+          }
+        },
+        "database": {
+          "type": "object",
+          "description": "Database settings. The URL comes from STONKSNITCH_DATABASE__URL in existingSecret, not from here.",
+          "additionalProperties": false,
+          "properties": {
+            "max_open_conns": { "type": "integer", "minimum": 1 },
+            "max_idle_conns": { "type": "integer", "minimum": 0 },
+            "conn_max_lifetime": { "$ref": "#/definitions/duration" },
+            "connect_wait": { "$ref": "#/definitions/duration" },
+            "slow_query": { "$ref": "#/definitions/duration" },
+            "read_role": {
+              "type": "string",
+              "description": "Database role that gets read access to the normalised data at start, e.g. for Grafana."
+            }
+          }
+        },
+        "api": {
+          "type": "object",
+          "description": "API settings. The tokens come from STONKSNITCH_API__READ_TOKEN and STONKSNITCH_API__ADMIN_TOKEN in existingSecret.",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "connections": {
+          "type": "array",
+          "description": "One entry per login at a broker.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "kind"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+                "description": "Lower-case letters, digits and dashes, at most 63 characters; unique."
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["etoro", "freedom24", "ibkr", "trading212"],
+                "description": "Which broker module reads this connection."
+              },
+              "interval": {
+                "$ref": "#/definitions/duration",
+                "description": "Time between syncs, at least 15m."
+              },
+              "settings": {
+                "$ref": "#/definitions/stringMap",
+                "description": "Broker-specific settings. Values are strings: quote numbers and dates."
+              },
+              "secrets": {
+                "$ref": "#/definitions/stringMap",
+                "description": "Maps each secret the broker needs to the NAME of an environment variable from existingSecret."
+              }
+            }
+          }
+        },
+        "instruments": {
+          "type": "array",
+          "description": "ISINs for tickers of brokers that give none, to decide which holdings are the same.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["connection", "ticker", "isin"],
+            "properties": {
+              "connection": { "type": "string", "minLength": 1 },
+              "ticker": { "type": "string", "minLength": 1 },
+              "market": { "type": "string" },
+              "isin": { "type": "string", "pattern": "^\\s*[A-Za-z]{2}[A-Za-z0-9]{9}[0-9]\\s*$" }
+            }
+          }
+        }
+      }
+    },
+    "extraEnv": {
+      "type": "array",
+      "description": "Extra environment variables (name/value or name/valueFrom).",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "interval": { "$ref": "#/definitions/duration" },
+        "scrapeTimeout": { "$ref": "#/definitions/duration" },
+        "labels": { "$ref": "#/definitions/labels" }
+      }
+    },
+    "prometheusRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "labels": { "$ref": "#/definitions/labels" }
+      }
+    },
+    "podAnnotations": { "$ref": "#/definitions/labels" },
+    "podLabels": { "$ref": "#/definitions/labels" },
+    "resources": { "type": "object" },
+    "podSecurityContext": { "type": "object" },
+    "securityContext": { "type": "object" },
+    "nodeSelector": { "$ref": "#/definitions/labels" },
+    "tolerations": { "type": "array", "items": { "type": "object" } },
+    "affinity": { "type": "object" },
+    "global": { "type": "object" }
+  }
+}

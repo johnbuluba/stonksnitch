@@ -20,6 +20,8 @@ maintainers:
   - name: johnbuluba
     url: https://github.com/johnbuluba
 annotations:
+  # No Artifact Hub category fits a finance tool; without this it guesses one.
+  artifacthub.io/category: skip-prediction
   artifacthub.io/license: MIT
   artifacthub.io/links: |
     - name: Documentation
