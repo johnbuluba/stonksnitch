@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/johnbuluba/stonksnitch/compare/v0.15.1...v0.16.0) (2026-12-18)
+
+
+### Features
+
+* **chart:** values schema, and no guessed Artifact Hub category ([cea2b13](https://github.com/johnbuluba/stonksnitch/commit/cea2b1300822329b230de526d67f7e40340f4d80))
+
 ## [0.15.1](https://github.com/johnbuluba/stonksnitch/compare/v0.15.0...v0.15.1) (2026-12-17)
 
 
