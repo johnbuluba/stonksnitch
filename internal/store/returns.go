@@ -84,7 +84,7 @@ func (s *Store) Returns(ctx context.Context) ([]ReturnRow, error) {
 			bool_or(x.amount IS NULL OR `+base+` IS NULL) AS unknown
 		FROM transactions x
 		WHERE x.type IN (?) AND x.connection IN `+configured+`
-		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, bun.In(flowTypes)).Scan(ctx, &flows)
+		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, bun.List(flowTypes)).Scan(ctx, &flows)
 	if err != nil {
 		return nil, fmt.Errorf("store: returns: flows: %w", err)
 	}
@@ -119,7 +119,7 @@ func (s *Store) Returns(ctx context.Context) ([]ReturnRow, error) {
 			(x.type IN (?) AND x.amount > 0) AS paid_in
 		FROM transactions x WHERE x.connection IN `+configured+`
 		ORDER BY x.connection, x.account_id, x.ts, (x.type IN (?) AND x.amount > 0) DESC`,
-		bun.In(flowTypes), bun.In(flowTypes)).Scan(ctx, &firsts)
+		bun.List(flowTypes), bun.List(flowTypes)).Scan(ctx, &firsts)
 	if err != nil {
 		return nil, fmt.Errorf("store: returns: first movements: %w", err)
 	}
