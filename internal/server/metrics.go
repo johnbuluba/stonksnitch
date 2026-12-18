@@ -47,6 +47,10 @@ type Metrics struct {
 	brokerRetries   *prometheus.CounterVec
 	schedulerTick   prometheus.Gauge
 	httpRequests    *prometheus.CounterVec
+	sinkUsable      *prometheus.GaugeVec
+	sinkRuns        *prometheus.CounterVec
+	sinkLastOK      *prometheus.GaugeVec
+	sinkLastSuccess *prometheus.GaugeVec
 	stateGauges     []*prometheus.GaugeVec
 }
 
@@ -85,7 +89,11 @@ func NewMetrics(reg prometheus.Registerer, version string) *Metrics {
 		schedulerTick: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "stonksnitch_scheduler_last_tick_timestamp_seconds", Help: "Last time the scheduler looked for due connections.",
 		}),
-		httpRequests: counter("http_requests_total", "Requests to stonksnitch's own HTTP server, by route pattern.", "route", "status"),
+		httpRequests:    counter("http_requests_total", "Requests to stonksnitch's own HTTP server, by route pattern.", "route", "status"),
+		sinkUsable:      gauge("sink_usable", "1 when the sink can run, 0 when its configuration is incomplete or wrong.", "sink", "kind"),
+		sinkRuns:        counter("sink_runs_total", "Finished runs of a sink; result is ok or failed.", "sink", "result"),
+		sinkLastOK:      gauge("sink_last_run_ok", "1 when the sink's last run succeeded, 0 when it failed.", "sink"),
+		sinkLastSuccess: gauge("sink_last_success_timestamp_seconds", "When the sink last ran without an error.", "sink"),
 	}
 	m.normaliseErrors = gauge("normalise_errors", "Stored broker answers that could not be turned into records.", "connection")
 	m.unknownRows = gauge("unknown_rows", "Rows kept as OTHER because their type is not known.", "connection")
@@ -94,7 +102,7 @@ func NewMetrics(reg prometheus.Registerer, version string) *Metrics {
 	m.stateGauges = []*prometheus.GaugeVec{m.configured, m.lastSuccess, m.lastRun, m.lastRunOK, m.failing,
 		m.consecutive, m.running, m.rawDocuments, m.rawBytes, m.keyExpiry}
 	reg.MustRegister(m.buildInfo, m.runsTotal, m.syncDuration, m.rawNewTotal, m.brokerRequests,
-		m.brokerDuration, m.brokerRetries, m.schedulerTick, m.httpRequests)
+		m.brokerDuration, m.brokerRetries, m.schedulerTick, m.httpRequests, m.sinkUsable, m.sinkRuns, m.sinkLastOK, m.sinkLastSuccess)
 	for _, g := range m.stateGauges {
 		reg.MustRegister(g)
 	}
@@ -116,6 +124,26 @@ func (m *Metrics) Hooks() engine.Hooks {
 		},
 		Tick: func(now time.Time) { m.schedulerTick.Set(float64(now.Unix())) },
 	}
+}
+
+// SinkConfigured records whether a sink can run.
+func (m *Metrics) SinkConfigured(name, kind string, usable bool) {
+	v := 0.0
+	if usable {
+		v = 1
+	}
+	m.sinkUsable.WithLabelValues(name, kind).Set(v)
+}
+
+// SinkFinished records a run of a sink.
+func (m *Metrics) SinkFinished(name, _ string, ok bool, _ time.Duration) {
+	result, v := "failed", 0.0
+	if ok {
+		result, v = "ok", 1
+		m.sinkLastSuccess.WithLabelValues(name).SetToCurrentTime()
+	}
+	m.sinkRuns.WithLabelValues(name, result).Inc()
+	m.sinkLastOK.WithLabelValues(name).Set(v)
 }
 
 // BrokerRequest implements source.Observer.

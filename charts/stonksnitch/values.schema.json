@@ -129,6 +129,43 @@
               "isin": { "type": "string", "pattern": "^\\s*[A-Za-z]{2}[A-Za-z0-9]{9}[0-9]\\s*$" }
             }
           }
+        },
+        "sinks": {
+          "type": "array",
+          "description": "Tools the figures are pushed to.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "kind", "accounts"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+                "description": "Lower-case letters, digits and dashes, at most 63 characters; unique."
+              },
+              "kind": { "type": "string", "enum": ["actual"], "description": "Which sink module writes to the tool." },
+              "interval": { "$ref": "#/definitions/duration", "description": "Time between runs, at least 5m; 1h when left out." },
+              "settings": { "$ref": "#/definitions/stringMap", "description": "Sink-specific settings. Values are strings." },
+              "secrets": {
+                "$ref": "#/definitions/stringMap",
+                "description": "Maps each secret the sink needs to the NAME of an environment variable from existingSecret."
+              },
+              "accounts": {
+                "type": "array",
+                "minItems": 1,
+                "description": "Which connection's value goes to which account of the tool.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["connection", "to"],
+                  "properties": {
+                    "connection": { "type": "string", "minLength": 1 },
+                    "to": { "type": "string", "minLength": 1, "description": "The account's name or id in the tool." }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

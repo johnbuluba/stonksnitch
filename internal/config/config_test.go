@@ -240,3 +240,70 @@ func TestBaseCurrencyMustBeACode(t *testing.T) {
 		}
 	}
 }
+
+const oneSink = oneConn + `
+sinks:
+  - name: budget
+    kind: actual
+    settings: {url: "http://actual-http-api:5007", budget_sync_id: "0000-1111"}
+    secrets: {api_key: ACTUAL_HTTP_API_KEY}
+    accounts:
+      - {connection: ibkr-main, to: "Interactive Brokers"}
+`
+
+func TestSinksAreLoaded(t *testing.T) {
+	cfg := mustLoad(t, oneSink, dbEnv, "IBKR_FLEX_TOKEN=abc", "ACTUAL_HTTP_API_KEY=sink-key-123")
+	if len(cfg.Sinks) != 1 {
+		t.Fatalf("sinks %+v", cfg.Sinks)
+	}
+	s := cfg.Sinks[0]
+	if s.Name != "budget" || s.Kind != "actual" || s.Interval != time.Hour || s.Problem != "" ||
+		s.Secrets["api_key"] != "sink-key-123" || s.Settings["budget_sync_id"] != "0000-1111" ||
+		len(s.Accounts) != 1 || s.Accounts[0] != (SinkAccount{Connection: "ibkr-main", To: "Interactive Brokers"}) {
+		t.Errorf("sink %+v", s)
+	}
+	if got := strings.Join(cfg.SecretValues(), ","); !strings.Contains(got, "sink-key-123") {
+		t.Errorf("the sink's key is not redacted: %s", got)
+	}
+	if r := cfg.Redacted(); r.Sinks[0].Secrets["api_key"] == "sink-key-123" || cfg.Sinks[0].Secrets["api_key"] != "sink-key-123" {
+		t.Errorf("redacted copy %+v, original %+v", r.Sinks[0].Secrets, cfg.Sinks[0].Secrets)
+	}
+}
+
+func TestUnsetSinkSecretMarksTheSink(t *testing.T) {
+	cfg := mustLoad(t, oneSink, dbEnv, "IBKR_FLEX_TOKEN=abc")
+	if p := cfg.Sinks[0].Problem; !strings.Contains(p, "ACTUAL_HTTP_API_KEY is not set") {
+		t.Errorf("problem %q", p)
+	}
+}
+
+func TestSinkErrorsAreFatal(t *testing.T) {
+	cases := map[string]string{
+		"no such connection": `
+sinks:
+  - {name: budget, kind: actual, accounts: [{connection: nope, to: X}]}`,
+		"no accounts": `
+sinks:
+  - {name: budget, kind: actual}`,
+		"no target": `
+sinks:
+  - {name: budget, kind: actual, accounts: [{connection: ibkr-main}]}`,
+		"target twice": `
+sinks:
+  - {name: budget, kind: actual, accounts: [{connection: ibkr-main, to: X}, {connection: ibkr-main, to: X}]}`,
+		"bad name": `
+sinks:
+  - {name: Budget, kind: actual, accounts: [{connection: ibkr-main, to: X}]}`,
+		"no kind": `
+sinks:
+  - {name: budget, accounts: [{connection: ibkr-main, to: X}]}`,
+		"too often": `
+sinks:
+  - {name: budget, kind: actual, interval: 1m, accounts: [{connection: ibkr-main, to: X}]}`,
+	}
+	for name, yaml := range cases {
+		if _, err := load(t, oneConn+yaml, dbEnv, "IBKR_FLEX_TOKEN=abc"); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+}

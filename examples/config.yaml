@@ -48,3 +48,17 @@ connections:
     secrets:
       api_key: TRADING212_API_KEY
       api_secret: TRADING212_API_SECRET
+
+# Push each connection's value to an off-budget account of Actual Budget,
+# through actual-http-api. See https://johnbuluba.github.io/stonksnitch/sinks/
+# sinks:
+#   - name: budget
+#     kind: actual
+#     settings:
+#       url: http://actual-http-api:5007
+#       budget_sync_id: "your-budget-sync-id"
+#     secrets:
+#       api_key: ACTUAL_HTTP_API_KEY
+#     accounts:
+#       - connection: etoro
+#         to: eToro

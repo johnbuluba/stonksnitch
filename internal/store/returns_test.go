@@ -125,3 +125,28 @@ func TestReturnsWithoutARateHaveNoFigure(t *testing.T) {
 		t.Errorf("%+v (gain %s)", rows[0], str(rows[0].GainBase))
 	}
 }
+
+func TestConnectionValuesSumTheLatestOfEachAccount(t *testing.T) {
+	s := testStore(t)
+	seedReturns(t, s)
+	// Another connection with an account that has no price on its latest day.
+	if err := s.ApplyRecords(ctx, "b", rawDoc(t, s, "b", "unpriced"), 1, model.Records{
+		Totals: []model.Total{
+			{Account: "x", Date: date(2026, 1, 1), Currency: "EUR", Broker: ndec("10"), Source: model.FromSnapshot},
+			{Account: "y", Date: date(2026, 1, 1), Currency: "XYZ", Broker: ndec("10"), Source: model.FromSnapshot}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	values, err := s.ConnectionValues(ctx)
+	if err != nil || len(values) != 2 {
+		t.Fatalf("%+v, %v", values, err)
+	}
+	b, c := values[0], values[1]
+	if b.Connection != "b" || b.ValueBase != nil || b.Day != "2026-01-01" {
+		t.Errorf("an account without a price leaves its connection without a value: %+v (%s)", b, str(b.ValueBase))
+	}
+	// a 1050 and b 500, both on 2026-01-02.
+	if c.Connection != "c" || str(c.ValueBase) != "1550.00" || c.Day != "2026-01-02" {
+		t.Errorf("c: %+v (%s)", c, str(c.ValueBase))
+	}
+}

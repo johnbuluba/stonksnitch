@@ -71,6 +71,21 @@ A list of corrections for the matching of holdings across brokers. Explained und
 | `instruments[].market` | optional two-letter country of the listing: the entry then applies to that listing only |
 | `instruments[].isin` | the ISIN this ticker stands for. **Required.** |
 
+## Sinks
+
+Each entry of `sinks:` pushes the figures to another tool; see
+[Sinks](/stonksnitch/sinks/).
+
+| Key | Meaning |
+|---|---|
+| `sinks[].name` | your name for it: lower-case letters, digits and dashes. **Required.** |
+| `sinks[].kind` | `actual`. **Required.** |
+| `sinks[].interval` | time between runs, at least `5m`; `1h` when left out |
+| `sinks[].settings` | the sink's settings, as strings |
+| `sinks[].secrets` | each secret the sink needs, mapped to an environment variable |
+| `sinks[].accounts[].connection` | a connection whose value is sent. **Required.** |
+| `sinks[].accounts[].to` | the tool's account it goes to. **Required.** |
+
 ## Durations
 
 Durations are written as a number with a unit: `30s`, `15m`, `6h`, `1h30m`.

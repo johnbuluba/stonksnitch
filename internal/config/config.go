@@ -35,7 +35,10 @@ const (
 
 	defaultInterval = 6 * time.Hour
 	minInterval     = 15 * time.Minute
-	masked          = "***"
+	// A sink only reads what is stored, so it may run more often.
+	defaultSinkInterval = time.Hour
+	minSinkInterval     = 5 * time.Minute
+	masked              = "***"
 )
 
 // Config is the whole configuration.
@@ -49,6 +52,8 @@ type Config struct {
 	// Instruments pins an ISIN to what a connection calls by a ticker,
 	// for brokers that give none: it decides which holdings are the same.
 	Instruments []InstrumentPin `koanf:"instruments"`
+	// Sinks push the figures to other tools.
+	Sinks []Sink `koanf:"sinks"`
 
 	// IgnoredEnv lists the environment variables that carry the prefix but
 	// name no setting. They are ignored, not an error: Kubernetes injects
@@ -103,6 +108,27 @@ type Connection struct {
 	Secrets map[string]string `koanf:"-"`
 	// Problem says why the connection cannot be used yet; empty when it can.
 	Problem string `koanf:"-"`
+}
+
+// Sink is one place the figures are pushed to.
+type Sink struct {
+	Name     string            `koanf:"name"`
+	Kind     string            `koanf:"kind"`
+	Interval time.Duration     `koanf:"interval"`
+	Settings map[string]string `koanf:"settings"`
+	// SecretEnv maps a secret's name to the environment variable holding it.
+	SecretEnv map[string]string `koanf:"secrets"`
+	Secrets   map[string]string `koanf:"-"`
+	// Accounts says where each connection's value goes.
+	Accounts []SinkAccount `koanf:"accounts"`
+	// Problem says why the sink cannot be used yet; empty when it can.
+	Problem string `koanf:"-"`
+}
+
+// SinkAccount sends a connection's value to an account of the sink's tool.
+type SinkAccount struct {
+	Connection string `koanf:"connection"`
+	To         string `koanf:"to"`
 }
 
 // InstrumentPin says that a connection's ticker (in a market, when given)
@@ -246,26 +272,44 @@ func (c *Config) resolveSecrets(environ map[string]string) {
 		if conn.Interval == 0 {
 			conn.Interval = defaultInterval
 		}
-		conn.Secrets = make(map[string]string, len(conn.SecretEnv))
-		for _, name := range sortedKeys(conn.SecretEnv) {
-			variable := conn.SecretEnv[name]
-			// Pasted keys often end in a newline.
-			value := strings.TrimSpace(environ[variable])
-			switch value {
-			case "":
-				conn.setProblem(fmt.Sprintf("secret %s: environment variable %s is not set", name, variable))
-			case Placeholder:
-				conn.setProblem(fmt.Sprintf("secret %s: environment variable %s still has the placeholder value", name, variable))
-			default:
-				conn.Secrets[name] = value
-			}
+		conn.Secrets = resolve(conn.SecretEnv, conn.Settings, environ, conn.setProblem)
+	}
+	for i := range c.Sinks {
+		sink := &c.Sinks[i]
+		if sink.Interval == 0 {
+			sink.Interval = defaultSinkInterval
 		}
-		for _, name := range sortedKeys(conn.Settings) {
-			if conn.Settings[name] == Placeholder {
-				conn.setProblem(fmt.Sprintf("setting %s still has the placeholder value", name))
+		sink.Secrets = resolve(sink.SecretEnv, sink.Settings, environ, func(p string) {
+			if sink.Problem == "" {
+				sink.Problem = p
 			}
+		})
+	}
+}
+
+// resolve reads the secrets from the environment, and reports a secret that
+// is missing or a secret or setting that still has the placeholder.
+func resolve(secretEnv, settings, environ map[string]string, problem func(string)) map[string]string {
+	secrets := make(map[string]string, len(secretEnv))
+	for _, name := range sortedKeys(secretEnv) {
+		variable := secretEnv[name]
+		// Pasted keys often end in a newline.
+		value := strings.TrimSpace(environ[variable])
+		switch value {
+		case "":
+			problem(fmt.Sprintf("secret %s: environment variable %s is not set", name, variable))
+		case Placeholder:
+			problem(fmt.Sprintf("secret %s: environment variable %s still has the placeholder value", name, variable))
+		default:
+			secrets[name] = value
 		}
 	}
+	for _, name := range sortedKeys(settings) {
+		if settings[name] == Placeholder {
+			problem(fmt.Sprintf("setting %s still has the placeholder value", name))
+		}
+	}
+	return secrets
 }
 
 // setProblem keeps the first problem found.
@@ -326,6 +370,48 @@ func (c *Config) validate() error {
 			}
 		}
 	}
+	sinks := map[string]bool{}
+	for i, sink := range c.Sinks {
+		where := fmt.Sprintf("sinks[%d]", i)
+		switch {
+		case !nameRE.MatchString(sink.Name):
+			add("%s.name: %q must be lower-case letters, digits and dashes, at most 63 characters", where, sink.Name)
+		case sinks[sink.Name]:
+			add("%s.name: %q is used twice", where, sink.Name)
+		}
+		sinks[sink.Name] = true
+		if sink.Kind == "" {
+			add("%s.kind: required", where)
+		}
+		if sink.Interval < minSinkInterval {
+			add("%s.interval: %s is below the minimum of %s", where, sink.Interval, minSinkInterval)
+		}
+		for name, variable := range sink.SecretEnv {
+			if variable == "" {
+				add("%s.secrets.%s: must name an environment variable", where, name)
+			}
+		}
+		if len(sink.Accounts) == 0 {
+			add("%s.accounts: name at least one connection and where its value goes", where)
+		}
+		from, to := map[string]bool{}, map[string]bool{}
+		for j, a := range sink.Accounts {
+			at := fmt.Sprintf("%s.accounts[%d]", where, j)
+			if !seen[a.Connection] {
+				add("%s.connection: there is no connection %q", at, a.Connection)
+			} else if from[a.Connection] {
+				add("%s.connection: %s is sent twice", at, a.Connection)
+			}
+			from[a.Connection] = true
+			switch {
+			case strings.TrimSpace(a.To) == "":
+				add("%s.to: required", at)
+			case to[a.To]:
+				add("%s.to: %q receives two connections", at, a.To)
+			}
+			to[a.To] = true
+		}
+	}
 	pinned := map[string]bool{}
 	for i := range c.Instruments {
 		pin := &c.Instruments[i]
@@ -365,6 +451,11 @@ func (c *Config) SecretValues() []string {
 	for _, conn := range c.Connections {
 		for _, name := range sortedKeys(conn.Secrets) {
 			add(conn.Secrets[name])
+		}
+	}
+	for _, sink := range c.Sinks {
+		for _, name := range sortedKeys(sink.Secrets) {
+			add(sink.Secrets[name])
 		}
 	}
 	add(c.API.ReadToken)
@@ -408,6 +499,14 @@ func (c *Config) Redacted() Config {
 			conn.Secrets[name] = masked
 		}
 		out.Connections[i] = conn
+	}
+	out.Sinks = make([]Sink, len(c.Sinks))
+	for i, sink := range c.Sinks {
+		sink.Secrets = make(map[string]string, len(c.Sinks[i].Secrets))
+		for name := range c.Sinks[i].Secrets {
+			sink.Secrets[name] = masked
+		}
+		out.Sinks[i] = sink
 	}
 	return out
 }

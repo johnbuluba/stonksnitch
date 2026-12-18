@@ -1,0 +1,138 @@
+package sink
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/johnbuluba/stonksnitch/internal/config"
+	"github.com/johnbuluba/stonksnitch/internal/store"
+)
+
+type fakeSink struct {
+	pushes [][]Value
+	fail   error
+}
+
+func (f *fakeSink) Kind() string { return "fake" }
+func (f *fakeSink) Check(cfg Config) error {
+	if cfg.Settings["url"] == "" {
+		return errors.New("setting url: required")
+	}
+	return nil
+}
+func (f *fakeSink) Push(_ context.Context, _ Config, values []Value) (Result, error) {
+	f.pushes = append(f.pushes, values)
+	return Result{Written: len(values)}, f.fail
+}
+
+type fakeData struct {
+	rebuilding bool
+	values     []store.ConnectionValue
+}
+
+func (d *fakeData) Rebuilding(context.Context) (bool, error) { return d.rebuilding, nil }
+func (d *fakeData) ConnectionValues(context.Context) ([]store.ConnectionValue, error) {
+	return d.values, nil
+}
+
+func sp(s string) *string { return &s }
+
+var fake = &fakeSink{}
+
+func init() { Register(fake) }
+
+func newRunner(t *testing.T, d *fakeData, sinks ...config.Sink) *Runner {
+	t.Helper()
+	fake.pushes, fake.fail = nil, nil
+	return NewRunner(sinks, d, "EUR", slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func budget() config.Sink {
+	return config.Sink{Name: "budget", Kind: "fake", Interval: time.Hour, Settings: map[string]string{"url": "x"},
+		Accounts: []config.SinkAccount{{Connection: "etoro", To: "eToro"}, {Connection: "ibkr", To: "IBKR"}, {Connection: "gone", To: "Gone"}}}
+}
+
+func TestRunnerPushesThePricedValuesOfMappedConnections(t *testing.T) {
+	d := &fakeData{values: []store.ConnectionValue{
+		{Connection: "etoro", Day: "2026-01-02", ValueBase: sp("1050.00")},
+		{Connection: "ibkr", Day: "2026-01-02"},                              // not priced
+		{Connection: "freedom24", Day: "2026-01-02", ValueBase: sp("10.00")}, // not mapped
+	}}
+	r := newRunner(t, d, budget())
+	r.RunDue(ctx, time.Now())
+	if len(fake.pushes) != 1 || len(fake.pushes[0]) != 1 {
+		t.Fatalf("pushes %+v", fake.pushes)
+	}
+	v := fake.pushes[0][0]
+	if v.Connection != "etoro" || v.To != "eToro" || v.Day != "2026-01-02" || v.Amount.String() != "1050" {
+		t.Errorf("value %+v", v)
+	}
+	st := r.Statuses()[0]
+	if !st.OK || st.LastRun.IsZero() || !strings.Contains(st.Note, "ibkr has no priced value") || !strings.Contains(st.Note, "gone has no value") {
+		t.Errorf("status %+v", st)
+	}
+}
+
+func TestRunnerWaitsForItsInterval(t *testing.T) {
+	d := &fakeData{values: []store.ConnectionValue{{Connection: "etoro", Day: "2026-01-02", ValueBase: sp("1.00")}}}
+	r := newRunner(t, d, budget())
+	now := time.Now()
+	r.RunDue(ctx, now)
+	r.RunDue(ctx, now.Add(59*time.Minute))
+	r.RunDue(ctx, now.Add(61*time.Minute))
+	if len(fake.pushes) != 2 {
+		t.Errorf("%d pushes in 61 minutes at an hour's interval", len(fake.pushes))
+	}
+}
+
+func TestRunnerWritesNothingWhileFiguresAreRebuilt(t *testing.T) {
+	d := &fakeData{rebuilding: true, values: []store.ConnectionValue{{Connection: "etoro", Day: "2026-01-02", ValueBase: sp("1.00")}}}
+	r := newRunner(t, d, budget())
+	now := time.Now()
+	r.RunDue(ctx, now)
+	if len(fake.pushes) != 0 {
+		t.Fatalf("pushed while rebuilding: %+v", fake.pushes)
+	}
+	// Once the figures are whole, at the next pass, not an interval later.
+	d.rebuilding = false
+	r.RunDue(ctx, now.Add(time.Minute))
+	if len(fake.pushes) != 1 {
+		t.Errorf("%d pushes after the rebuild", len(fake.pushes))
+	}
+}
+
+func TestRunnerRecordsAFailure(t *testing.T) {
+	d := &fakeData{values: []store.ConnectionValue{{Connection: "etoro", Day: "2026-01-02", ValueBase: sp("1.00")}}}
+	r := newRunner(t, d, budget())
+	fake.fail = errors.New("eToro: the account is on budget")
+	r.RunDue(ctx, time.Now())
+	if st := r.Statuses()[0]; st.OK || !strings.Contains(st.Error, "on budget") || !st.LastSuccess.IsZero() {
+		t.Errorf("status %+v", st)
+	}
+}
+
+func TestRunnerSkipsSinksThatCannotBeUsed(t *testing.T) {
+	unknown := budget()
+	unknown.Name, unknown.Kind = "other", "nope"
+	unset := budget()
+	unset.Name, unset.Problem = "unset", "secret api_key: environment variable X is not set"
+	unchecked := budget()
+	unchecked.Name, unchecked.Settings = "unchecked", nil
+	r := newRunner(t, &fakeData{}, unknown, unset, unchecked)
+	r.RunDue(ctx, time.Now())
+	if len(fake.pushes) != 0 {
+		t.Errorf("pushes %+v", fake.pushes)
+	}
+	for _, st := range r.Statuses() {
+		if st.Problem == "" {
+			t.Errorf("%s has no problem: %+v", st.Name, st)
+		}
+	}
+}
+
+var ctx = context.Background()

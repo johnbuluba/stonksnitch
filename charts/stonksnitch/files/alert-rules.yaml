@@ -37,6 +37,22 @@ groups:
         annotations:
           summary: 'No successful sync of {{ $labels.connection }} for over 26 hours'
 
+      - alert: StonksnitchSinkFailing
+        expr: stonksnitch_sink_last_run_ok == 0
+        for: 3h
+        labels: {severity: warning}
+        annotations:
+          summary: 'The sink {{ $labels.sink }} keeps failing'
+          description: 'The log line "sink failed" says which account and why: the tool unreachable, a wrong key, or an account that is missing, on budget or closed.'
+
+      - alert: StonksnitchSinkUnusable
+        expr: stonksnitch_sink_usable == 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'The sink {{ $labels.sink }} cannot run'
+          description: 'A setting or secret is missing; the log line "sink cannot be used" says which.'
+
       - alert: StonksnitchSchedulerStuck
         expr: time() - stonksnitch_scheduler_last_tick_timestamp_seconds > 300
         for: 10m

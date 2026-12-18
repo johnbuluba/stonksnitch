@@ -19,6 +19,8 @@ import (
 	"github.com/johnbuluba/stonksnitch/internal/logging"
 	"github.com/johnbuluba/stonksnitch/internal/normalise"
 	"github.com/johnbuluba/stonksnitch/internal/server"
+	"github.com/johnbuluba/stonksnitch/internal/sink"
+	_ "github.com/johnbuluba/stonksnitch/internal/sink/actual"
 	"github.com/johnbuluba/stonksnitch/internal/source"
 	_ "github.com/johnbuluba/stonksnitch/internal/source/etoro"
 	_ "github.com/johnbuluba/stonksnitch/internal/source/freedom24"
@@ -149,6 +151,10 @@ func (a *app) engine(ctx context.Context) (*store.Store, *engine.Engine, error) 
 // shutdownLimit is how long running requests get to finish on SIGTERM.
 const shutdownLimit = 20 * time.Second
 
+// sinkPeriod is how often the sinks are looked at; each runs on its own
+// interval.
+const sinkPeriod = 30 * time.Second
+
 func serveCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
@@ -193,6 +199,14 @@ func serveCmd(a *app) *cobra.Command {
 				}
 			}()
 			source.SetObserver(metrics)
+			// The sinks push the stored figures to other tools on their
+			// own schedule; a failing sink never fails a sync.
+			sinks := sink.NewRunner(a.cfg.Sinks, st, a.cfg.BaseCurrency, a.log)
+			sinks.Finished = metrics.SinkFinished
+			for _, s := range sinks.Statuses() {
+				metrics.SinkConfigured(s.Name, s.Kind, s.Problem == "")
+			}
+			go sinks.Start(ctx, sinkPeriod)
 			if a.cfg.API.ReadToken == "" && a.cfg.API.AdminToken == "" {
 				a.log.Warn("no API token is configured: the API refuses every request until one is set",
 					"set", config.EnvPrefix+"API__READ_TOKEN and "+config.EnvPrefix+"API__ADMIN_TOKEN")

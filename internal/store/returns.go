@@ -251,3 +251,28 @@ func money(d *decimal.Decimal) *string {
 	s := d.StringFixed(2)
 	return &s
 }
+
+// ConnectionValue is what a connection's accounts are worth together on
+// their latest days, in the base currency.
+type ConnectionValue struct {
+	Connection string `bun:"connection"`
+	// Day is the latest of the accounts' days.
+	Day string `bun:"day"`
+	// ValueBase is empty when any account is not priced on its latest day.
+	ValueBase *string `bun:"value_base"`
+}
+
+// ConnectionValues returns every configured connection's latest value.
+func (s *Store) ConnectionValues(ctx context.Context) ([]ConnectionValue, error) {
+	rows := []ConnectionValue{}
+	err := s.db.NewRaw(`WITH latest AS (
+			SELECT DISTINCT ON (connection, account_id) connection, account_id, day, total_base
+			FROM portfolio_daily ORDER BY connection, account_id, day DESC)
+		SELECT connection, max(day)::text AS day,
+			CASE WHEN bool_and(total_base IS NOT NULL) THEN sum(total_base)::numeric(20, 2)::text END AS value_base
+		FROM latest GROUP BY connection ORDER BY connection`).Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: connection values: %w", err)
+	}
+	return rows, nil
+}

@@ -19,6 +19,8 @@ tax or bookkeeping tool.
 | `internal/source` | the broker interface, and the one HTTP client brokers may use |
 | `internal/source/<broker>` | one package per broker: `ibkr`, `freedom24`, `etoro`, `trading212` |
 | `internal/engine` | scheduler and syncs |
+| `internal/sink` | the sink interface and runner; `internal/sink/<tool>` one package per tool (`actual`) |
+| `internal/returns` | the money-weighted return (XIRR) |
 | `internal/normalise` | runs each broker's mapping over the stored answers |
 | `internal/store` | PostgreSQL: queries and `migrations/` |
 | `internal/server` | API handlers, status page, metrics |
@@ -86,3 +88,17 @@ New brokers are the most welcome contribution. One is a single package:
 The engine, storage, API and status page need no change. Say in the pull request
 whether the mapping was checked against a real account, and what the broker's
 documentation left unsaid.
+
+## Adding a sink
+
+A sink pushes the stored figures to another tool, and is a single package too:
+
+1. `internal/sink/<tool>/`: register in `init()`, implement `sink.Sink` (`Check` the
+   settings and secrets, `Push` the values). Running it twice must change nothing:
+   `actual` keeps one row a day and corrects it.
+2. Tests against a fake of the tool's API with invented figures; `actual` also has a
+   test that only runs when pointed at a throwaway instance.
+3. A blank import in `cmd/stonksnitch/commands.go`, and the kind in the sinks' `kind`
+   enum of `charts/stonksnitch/values.schema.json` (a test fails until both agree).
+4. A page in `docs/src/content/docs/sinks/` and a row in the table there.
+

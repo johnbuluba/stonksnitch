@@ -65,6 +65,13 @@ export default defineConfig({
 					],
 				},
 				{
+					label: 'Sinks',
+					items: [
+						{ label: 'Overview', slug: 'sinks' },
+						{ label: 'Actual Budget', slug: 'sinks/actual-budget' },
+					],
+				},
+				{
 					label: 'Using it',
 					items: [
 						{ label: 'Status page', slug: 'using/status-page' },
