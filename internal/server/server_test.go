@@ -192,6 +192,16 @@ func (d *fakeData) Movers(_ context.Context, days int) ([]store.MoverRow, error)
 		{Symbol: "LOSS", Name: "Loser Plc", Brokers: "ibkr", Positions: 1, Compared: 1, PriceChange: sp("-0.0500"), ValueChangeBase: sp("-80.00")},
 	}, nil
 }
+func (d *fakeData) Returns(context.Context) ([]store.ReturnRow, error) {
+	return []store.ReturnRow{
+		{Since: "2020-03-02", AsOf: "2026-12-17", InvestedBase: sp("15000.00"), WithdrawnBase: sp("1000.00"), ValueBase: sp("16500.00"),
+			GainBase: sp("2500.00"), AnnualReturn: sp("0.0712"), Note: "Leaves out ibkr/U0000000."},
+		{Connection: "etoro", Account: "trading", Since: "2020-03-02", AsOf: "2026-12-17", InvestedBase: sp("15000.00"),
+			WithdrawnBase: sp("1000.00"), ValueBase: sp("16500.00"), GainBase: sp("2500.00"), AnnualReturn: sp("0.0712")},
+		{Connection: "ibkr", Account: "U0000000", AsOf: "2026-12-16", ValueBase: sp("148.52"),
+			Note: "Its history does not start with money paid in: deposits before it were not read."},
+	}, nil
+}
 func (d *fakeData) Rebuilding(context.Context) (bool, error) { return d.rebuilding, nil }
 func (d *fakeData) NormaliseStats(context.Context) (map[string]store.NormaliseStat, error) {
 	return d.stats, nil
@@ -999,7 +1009,7 @@ func TestScrapesDoNotRunTheOverviewEveryTime(t *testing.T) {
 func TestInsightEndpoints(t *testing.T) {
 	f := newFixture(t, readToken, adminToken)
 	for _, path := range []string{"/api/v1/holdings", "/api/v1/allocation", "/api/v1/allocation?by=broker", "/api/v1/changes", "/api/v1/holdings?format=csv",
-		"/api/v1/movers", "/api/v1/movers?days=7", "/api/v1/movers?format=csv"} {
+		"/api/v1/movers", "/api/v1/movers?days=7", "/api/v1/movers?format=csv", "/api/v1/returns", "/api/v1/returns?format=csv"} {
 		if rec := f.do("GET", path, ""); rec.Code != 401 {
 			t.Errorf("%s without a token: %d", path, rec.Code)
 		}
@@ -1015,6 +1025,10 @@ func TestInsightEndpoints(t *testing.T) {
 			t.Errorf("movers over %s days: %d", bad, rec.Code)
 		}
 	}
+	csv := f.do("GET", "/api/v1/returns?format=csv", readToken).Body.String()
+	if !strings.HasPrefix(csv, "connection,account,since,as_of,invested_base,withdrawn_base,value_base,gain_base,annual_return,note\n,,2020-03-02,") {
+		t.Errorf("returns as CSV:\n%s", csv)
+	}
 	if got := fmt.Sprint(f.data.moverDays); got != "[1 7 1]" {
 		t.Errorf("periods asked for: %s", got)
 	}
@@ -1027,7 +1041,7 @@ func TestPageShowsChangesHoldingsAndAllocation(t *testing.T) {
 	f := newFixture(t, readToken, adminToken, okStatus("etoro"))
 	f.data.overview = overviewRows()
 	out := f.do("GET", "/", "").Body.String()
-	for _, hidden := range []string{"Largest holdings", "WRLD", "9,000.00", "Where it is", "Moved most", "GAIN"} {
+	for _, hidden := range []string{"Largest holdings", "WRLD", "9,000.00", "Where it is", "Moved most", "GAIN", "Since the first deposit", "2,500.00"} {
 		if strings.Contains(out, hidden) {
 			t.Errorf("the page shows %q without a login", hidden)
 		}
@@ -1038,7 +1052,10 @@ func TestPageShowsChangesHoldingsAndAllocation(t *testing.T) {
 	for _, want := range []string{"Largest holdings", "WRLD", "World ETF", "etoro, freedom24", "9,000.00", "56.3 %", `width: 100%`, `width: 2%`,
 		"and 5 smaller holdings", "matched by ticker only",
 		"Moved most in a day", "GAIN", "Gainer Inc", "&#43;120.00", "&#43;10.00 %", "LOSS", "−80.00", "−5.00 %", "Where it is", "stock", "67.0 %", "cash", "91.4 %",
-		"1 day (2 of 3 accounts)", "−149.81", "(−0.90 %)", "7 days (1 of 3 accounts)", "&#43;350.33"} {
+		"1 day (2 of 3 accounts)", "−149.81", "(−0.90 %)", "7 days (1 of 3 accounts)", "&#43;350.33",
+		// Returns: the total first, then each account; one without figures says why.
+		"Since the first deposit", "All with figures", "15,000.00", "1,000.00", "16,500.00", "&#43;2,500.00", "&#43;7.12 %",
+		"since 2020-03-02", "U0000000", "deposits before it were not read", "Leaves out ibkr/U0000000."} {
 		if !strings.Contains(in, want) {
 			t.Errorf("logged-in page lacks %q", want)
 		}

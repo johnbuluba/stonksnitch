@@ -59,6 +59,7 @@ var routes = map[string]route{
 	"GET /api/v1/allocation":                     {read, true},
 	"GET /api/v1/changes":                        {read, true},
 	"GET /api/v1/movers":                         {read, true},
+	"GET /api/v1/returns":                        {read, true},
 	"GET /api/v1/connections":                    {read, false},
 	"GET /api/v1/health":                         {read, false},
 	"POST /api/v1/sync":                          {admin, false},
@@ -489,6 +490,22 @@ func (s *server) GetMovers(ctx context.Context, req api.GetMoversRequestObject) 
 		return api.MoverRow{Symbol: r.Symbol, Name: r.Name, Isin: r.ISIN, Market: r.Market, Form: r.Form, Brokers: r.Brokers,
 			Positions: r.Positions, Compared: r.Compared, EquityBase: r.EquityBase, PriceChange: r.PriceChange,
 			ValueChangeBase: r.ValueChangeBase}
+	})}, nil
+}
+
+func (s *server) GetReturns(ctx context.Context, req api.GetReturnsRequestObject) (api.GetReturnsResponseObject, error) {
+	rows, err := s.Data.Returns(ctx)
+	if err != nil {
+		return nil, failing("reading returns failed", err)
+	}
+	h := api.GetReturns200ResponseHeaders(s.dataHeaders(ctx))
+	if file, err := asCSV(req.Params.Format, rows); err != nil || file != nil {
+		return api.GetReturns200TextcsvCharsetUtf8Response{Body: file, Headers: h}, err
+	}
+	return api.GetReturns200JSONResponse{Headers: h, Body: each(rows, func(r store.ReturnRow) api.ReturnRow {
+		return api.ReturnRow{Connection: r.Connection, Account: r.Account, Since: r.Since, AsOf: r.AsOf,
+			InvestedBase: r.InvestedBase, WithdrawnBase: r.WithdrawnBase, ValueBase: r.ValueBase, GainBase: r.GainBase,
+			AnnualReturn: r.AnnualReturn, Note: r.Note}
 	})}, nil
 }
 

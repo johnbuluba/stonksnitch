@@ -82,7 +82,7 @@ Restart stonksnitch. The first sync starts right away.
 | Setting | Required | Meaning |
 |---|---|---|
 | `query_id` | yes | the Query ID of your Activity Flex Query |
-| `opened_on` | no | the day the account was opened, as `YYYY-MM-DD`. With it, the whole history is read: on the first sync, or, when it is set later, on the next sync, back from the oldest statement already stored. Without it, the first sync reads the last 365 days. |
+| `opened_on` | no | the day the account was opened, as `YYYY-MM-DD`: on or before the first deposit, or the account has no [returns](/stonksnitch/start/figures/#returns-since-the-first-deposit). With it, the whole history is read: on the first sync, or, when it is set later, on the next sync, back from the oldest statement already stored. Without it, the first sync reads the last 365 days. |
 | `key_expires_on` | no | the token's expiry date; stonksnitch warns 14 days ahead |
 
 | Secret | Meaning |

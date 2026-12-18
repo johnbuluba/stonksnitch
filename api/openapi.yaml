@@ -236,6 +236,32 @@ paths:
         "400": {$ref: '#/components/responses/BadRequest'}
         "401": {$ref: '#/components/responses/Unauthorized'}
         "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/returns:
+    get:
+      operationId: getReturns
+      tags: [data]
+      summary: What each account and the whole portfolio earned since the first deposit
+      description: >-
+        Money paid in and taken out is deposits, withdrawals and transfers, each in the
+        base currency at its own day's rate; dividends, interest and fees are part of what
+        was earned. An account only has figures when its history starts with money paid in.
+      security: [{readToken: []}, {adminToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/format'}
+      responses:
+        "200":
+          description: The rows, as JSON or with format=csv as CSV with the same fields as columns.
+          headers:
+            X-Stonksnitch-Base-Currency: {$ref: '#/components/headers/BaseCurrency'}
+            X-Stonksnitch-Rebuilding: {$ref: '#/components/headers/Rebuilding'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ReturnRow'}}
+            text/csv; charset=utf-8:
+              schema: {type: string}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
   /api/v1/connections:
     get:
       operationId: getConnections
@@ -564,6 +590,21 @@ components:
         equity_base: {type: string, nullable: true, description: "equity, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
         price_change: {type: string, nullable: true, description: "price change in its own currency, as a ratio"}
         value_change_base: {type: string, nullable: true, description: "gain or loss, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
+    ReturnRow:
+      description: "What one account earned since its first deposit. The first row, with an empty connection and account, is every account with figures together; its note names those left out."
+      type: object
+      required: [connection, account, since, as_of, invested_base, withdrawn_base, value_base, gain_base, annual_return, note]
+      properties:
+        connection: {type: string}
+        account: {type: string}
+        since: {type: string, description: "YYYY-MM-DD of the first deposit; empty when unknown"}
+        as_of: {type: string, description: "YYYY-MM-DD of the value; empty when there is none"}
+        invested_base: {type: string, nullable: true, description: "money paid in, in the base currency"}
+        withdrawn_base: {type: string, nullable: true, description: "money taken out, in the base currency"}
+        value_base: {type: string, nullable: true, description: "latest value, in the base currency; null when not priced"}
+        gain_base: {type: string, nullable: true, description: "value plus money taken out, less money paid in; null when the account has no figures"}
+        annual_return: {type: string, nullable: true, description: "money-weighted return a year (XIRR) as a ratio; null under a year or without figures"}
+        note: {type: string, description: "why figures are missing, or what the total leaves out"}
     Connection:
       description: "One connection to a broker and how its syncs are going."
       type: object

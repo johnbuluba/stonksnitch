@@ -34,6 +34,7 @@ type Data interface {
 	BaseCurrency(ctx context.Context) (string, error)
 	BaseCurrencyHasRates(ctx context.Context) (bool, error)
 	Movers(ctx context.Context, days int) ([]store.MoverRow, error)
+	Returns(ctx context.Context) ([]store.ReturnRow, error)
 }
 
 const (
@@ -202,6 +203,33 @@ type pageOverview struct {
 	ByBroker     []pageSlice
 	// Cash is the cash in each currency, in that currency.
 	Cash []pageCash
+	// Returns is each account's return since its first deposit, and
+	// ReturnsTotal the accounts with figures together.
+	Returns      []pageReturn
+	ReturnsTotal *pageReturn
+}
+
+// pageReturn is one row of returns; a row without figures has a note.
+type pageReturn struct {
+	Connection, Account, Since, Invested, Withdrawn, Value string
+	Gain, GainTone, Annual, AnnualTone, Note               string
+}
+
+// pageReturnOf writes a row of returns for the page.
+func pageReturnOf(r store.ReturnRow) pageReturn {
+	p := pageReturn{Connection: r.Connection, Account: r.Account, Since: r.Since, Note: r.Note,
+		Invested: figure(r.InvestedBase), Withdrawn: figure(r.WithdrawnBase), Value: figure(r.ValueBase), Gain: "—", Annual: "—"}
+	if r.GainBase != nil {
+		if d, err := decimal.NewFromString(*r.GainBase); err == nil {
+			p.Gain, p.GainTone = signed(d, "", 2)
+		}
+	}
+	if r.AnnualReturn != nil {
+		if d, err := decimal.NewFromString(*r.AnnualReturn); err == nil {
+			p.Annual, p.AnnualTone = signed(d.Mul(decimal.NewFromInt(100)), " %", 2)
+		}
+	}
+	return p
 }
 
 // pageCash is one currency's cash: how much, what it is in the base currency, and at
@@ -347,6 +375,18 @@ func (s *server) insights(ctx context.Context, out *pageOverview) {
 		}
 		slices.Reverse(losses)
 		out.Movers = append(out.Movers, losses...)
+	}
+	if rows, err := s.Data.Returns(ctx); err != nil {
+		log.Error("status page: reading returns failed", "err", err)
+	} else {
+		for _, r := range rows {
+			if r.Connection == "" && r.Account == "" {
+				t := pageReturnOf(r)
+				out.ReturnsTotal = &t
+				continue
+			}
+			out.Returns = append(out.Returns, pageReturnOf(r))
+		}
 	}
 	if rows, err := s.Data.Holdings(ctx); err != nil {
 		log.Error("status page: reading holdings failed", "err", err)

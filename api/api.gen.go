@@ -326,6 +326,36 @@ type RawDocument struct {
 	Sha256      string  `json:"sha256"`
 }
 
+// ReturnRow What one account earned since its first deposit. The first row, with an empty connection and account, is every account with figures together; its note names those left out.
+type ReturnRow struct {
+	Account string `json:"account"`
+
+	// AnnualReturn money-weighted return a year (XIRR) as a ratio; null under a year or without figures
+	AnnualReturn *string `json:"annual_return"`
+
+	// AsOf YYYY-MM-DD of the value; empty when there is none
+	AsOf       string `json:"as_of"`
+	Connection string `json:"connection"`
+
+	// GainBase value plus money taken out, less money paid in; null when the account has no figures
+	GainBase *string `json:"gain_base"`
+
+	// InvestedBase money paid in, in the base currency
+	InvestedBase *string `json:"invested_base"`
+
+	// Note why figures are missing, or what the total leaves out
+	Note string `json:"note"`
+
+	// Since YYYY-MM-DD of the first deposit; empty when unknown
+	Since string `json:"since"`
+
+	// ValueBase latest value, in the base currency; null when not priced
+	ValueBase *string `json:"value_base"`
+
+	// WithdrawnBase money taken out, in the base currency
+	WithdrawnBase *string `json:"withdrawn_base"`
+}
+
 // Stored defines model for Stored.
 type Stored struct {
 	Connection string `json:"connection"`
@@ -521,6 +551,12 @@ type ListRawParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GetReturnsParams defines parameters for GetReturns.
+type GetReturnsParams struct {
+	// Format json unless given
+	Format *Format `form:"format,omitempty" json:"format,omitempty"`
+}
+
 // StartSyncParams defines parameters for StartSync.
 type StartSyncParams struct {
 	// Connection name of one connection
@@ -657,6 +693,9 @@ type ServerInterface interface {
 	// GetRaw One stored broker answer, byte for byte
 	// (GET /api/v1/raw/{id})
 	GetRaw(w http.ResponseWriter, r *http.Request, id int64)
+	// GetReturns What each account and the whole portfolio earned since the first deposit
+	// (GET /api/v1/returns)
+	GetReturns(w http.ResponseWriter, r *http.Request, params GetReturnsParams)
 	// StartSync Start a sync now - of one connection, or of every usable one
 	// (POST /api/v1/sync)
 	StartSync(w http.ResponseWriter, r *http.Request, params StartSyncParams)
@@ -1141,6 +1180,39 @@ func (siw *ServerInterfaceWrapper) GetRaw(w http.ResponseWriter, r *http.Request
 	handler.ServeHTTP(w, r)
 }
 
+// GetReturns operation middleware
+func (siw *ServerInterfaceWrapper) GetReturns(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetReturnsParams
+
+	// ------------- Optional query parameter "format" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "format", r.URL.Query(), &params.Format, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "format"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetReturns(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // StartSync operation middleware
 func (siw *ServerInterfaceWrapper) StartSync(w http.ResponseWriter, r *http.Request) {
 
@@ -1447,6 +1519,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/allocation", wrapper.GetAllocation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/changes", wrapper.GetChanges)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/movers", wrapper.GetMovers)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/returns", wrapper.GetReturns)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/connections", wrapper.GetConnections)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/health", wrapper.GetHealth)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sync", wrapper.StartSync)
@@ -2761,6 +2834,135 @@ func (response GetRaw500JSONResponse) VisitGetRawResponse(w http.ResponseWriter)
 	return err
 }
 
+type GetReturnsRequestObject struct {
+	Params GetReturnsParams
+}
+
+type GetReturnsResponseObject interface {
+	VisitGetReturnsResponse(w http.ResponseWriter) error
+}
+
+type GetReturns200ResponseHeaders struct {
+	XStonksnitchBaseCurrency *string
+	XStonksnitchRebuilding   *string
+}
+
+type GetReturns200JSONResponse struct {
+	Body    []ReturnRow
+	Headers GetReturns200ResponseHeaders
+}
+
+func (response GetReturns200JSONResponse) VisitGetReturnsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.XStonksnitchBaseCurrency != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Stonksnitch-Base-Currency", *response.Headers.XStonksnitchBaseCurrency, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Stonksnitch-Base-Currency: %w", err)
+			}
+			w.Header().Set("X-Stonksnitch-Base-Currency", v)
+		}
+	}
+	if response.Headers.XStonksnitchRebuilding != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Stonksnitch-Rebuilding", *response.Headers.XStonksnitchRebuilding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Stonksnitch-Rebuilding: %w", err)
+			}
+			w.Header().Set("X-Stonksnitch-Rebuilding", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReturns200TextcsvCharsetUtf8Response struct {
+	Body          io.Reader
+	Headers       GetReturns200ResponseHeaders
+	ContentLength int64
+}
+
+func (response GetReturns200TextcsvCharsetUtf8Response) VisitGetReturnsResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.XStonksnitchBaseCurrency != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Stonksnitch-Base-Currency", *response.Headers.XStonksnitchBaseCurrency, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Stonksnitch-Base-Currency: %w", err)
+			}
+			w.Header().Set("X-Stonksnitch-Base-Currency", v)
+		}
+	}
+	if response.Headers.XStonksnitchRebuilding != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Stonksnitch-Rebuilding", *response.Headers.XStonksnitchRebuilding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Stonksnitch-Rebuilding: %w", err)
+			}
+			w.Header().Set("X-Stonksnitch-Rebuilding", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetReturns400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetReturns400JSONResponse) VisitGetReturnsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReturns401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetReturns401JSONResponse) VisitGetReturnsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReturns500JSONResponse struct{ InternalJSONResponse }
+
+func (response GetReturns500JSONResponse) VisitGetReturnsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StartSyncRequestObject struct {
 	Params StartSyncParams
 }
@@ -3154,6 +3356,9 @@ type StrictServerInterface interface {
 	// GetRaw One stored broker answer, byte for byte
 	// (GET /api/v1/raw/{id})
 	GetRaw(ctx context.Context, request GetRawRequestObject) (GetRawResponseObject, error)
+	// GetReturns What each account and the whole portfolio earned since the first deposit
+	// (GET /api/v1/returns)
+	GetReturns(ctx context.Context, request GetReturnsRequestObject) (GetReturnsResponseObject, error)
 	// StartSync Start a sync now - of one connection, or of every usable one
 	// (POST /api/v1/sync)
 	StartSync(ctx context.Context, request StartSyncRequestObject) (StartSyncResponseObject, error)
@@ -3511,6 +3716,32 @@ func (sh *strictHandler) GetRaw(w http.ResponseWriter, r *http.Request, id int64
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetRawResponseObject); ok {
 		if err := validResponse.VisitGetRawResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetReturns operation middleware
+func (sh *strictHandler) GetReturns(w http.ResponseWriter, r *http.Request, params GetReturnsParams) {
+	var request GetReturnsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetReturns(ctx, request.(GetReturnsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetReturns")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetReturnsResponseObject); ok {
+		if err := validResponse.VisitGetReturnsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

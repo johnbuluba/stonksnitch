@@ -64,6 +64,42 @@ asset, by broker or by currency.
 - **Changes**: each account's latest value against one, seven and thirty days earlier.
   A change is left empty when no figure is close enough to that day.
 
+## Returns since the first deposit
+
+`/api/v1/returns` and the status page show, per account and for all accounts together,
+what was earned since the first deposit:
+
+| Figure | Meaning |
+| --- | --- |
+| `invested_base` | Money paid in: deposits and incoming transfers, each at its own day's rate. |
+| `withdrawn_base` | Money taken out: withdrawals and outgoing transfers. |
+| `value_base` | What the account is worth on its latest day. |
+| `gain_base` | The value plus what was taken out, less what was paid in. |
+| `annual_return` | The money-weighted return a year (what spreadsheets call XIRR): the one yearly rate at which every payment in, payment out and the value come out even. |
+
+Dividends, interest, fees and taxes are not money paid in or taken out: they are part
+of the gain. Currency moves count too, since each payment is converted on its own day
+and the value on the latest one.
+
+The return is on the money that reached the broker account and left it. A fee charged
+outside the amount, such as an eToro currency conversion fee, is on neither side: a
+deposit counts what arrived after the fee, a withdrawal what left before it. Measured
+from your bank account, the gain would be lower by those fees.
+
+Transfers between a broker's own accounts count as money in or out of each. eToro
+counts moves to and from eToro Money this way, so money that went back and forth adds
+to both what was paid in and what was taken out; the gain is the same.
+
+An account only has these figures when its stored history **starts with money paid
+in**. If the first thing stonksnitch has is a trade, the deposits before it were never
+read and everything the account holds would look like gain, so the account shows its
+value and a note instead. For Interactive Brokers, set
+[`opened_on`](/stonksnitch/brokers/interactive-brokers/) to read the whole history.
+The total covers only the accounts with figures and names the ones it leaves out.
+
+A yearly rate from a few months says little, so `annual_return` is empty until a year
+has passed since the first deposit.
+
 ## Transactions
 
 Trades, currency conversions, deposits, withdrawals, dividends, withholding tax and

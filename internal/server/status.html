@@ -101,6 +101,33 @@
 <tbody>{{range .Overview.Cash}}<tr><td>{{.Currency}}</td><td class="num">{{.Amount}}</td><td class="num">{{.Base}}</td><td>{{.Where}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
+{{if .Overview.Returns}}
+<h2>Since the first deposit</h2>
+<table>
+<thead><tr><th>Account</th><th>Paid in</th><th>Taken out</th><th>Value ({{.Overview.Base}})</th><th>Gain</th><th>A year</th></tr></thead>
+<tbody>
+{{range .Overview.Returns}}
+<tr>
+  <td><div class="name">{{.Connection}}</div><div class="sub">{{.Account}}{{if .Since}}, since {{.Since}}{{end}}</div>{{if .Note}}<div class="sub">{{.Note}}</div>{{end}}</td>
+  <td class="num">{{.Invested}}</td>
+  <td class="num">{{.Withdrawn}}</td>
+  <td class="num">{{.Value}}</td>
+  <td class="num {{.GainTone}}">{{.Gain}}</td>
+  <td class="num {{.AnnualTone}}">{{.Annual}}</td>
+</tr>
+{{end}}
+{{with .Overview.ReturnsTotal}}<tr>
+  <td><div class="name">All with figures</div>{{if .Since}}<div class="sub">since {{.Since}}</div>{{end}}{{if .Note}}<div class="sub">{{.Note}}</div>{{end}}</td>
+  <td class="num">{{.Invested}}</td>
+  <td class="num">{{.Withdrawn}}</td>
+  <td class="num name">{{.Value}}</td>
+  <td class="num name {{.GainTone}}">{{.Gain}}</td>
+  <td class="num name {{.AnnualTone}}">{{.Annual}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+<p class="sub">Deposits, withdrawals and transfers are money paid in or taken out; dividends, interest and fees are part of the gain. "A year" is the money-weighted return. More in <code>/api/v1/returns</code>.</p>
+{{end}}
 {{if .Overview.Movers}}
 <h2>Moved most in a day</h2>
 <table>
