@@ -77,35 +77,19 @@
         "github-actions"
       ],
       "groupName": "github actions"
-    },
-    {
-      "description": "Automerge patch updates and digest pins once CI passes",
-      "matchUpdateTypes": [
-        "patch",
-        "pin",
-        "digest"
-      ],
-      "automerge": true
-    },
-    {
-      "description": "Automerge non-major CI tooling (actions, workflow-pinned tools) once CI passes",
-      "matchManagers": [
-        "github-actions",
-        "custom.regex"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "automerge": true
-    },
-    {
-      "description": "Go modules are reviewed by a person: this service holds broker keys",
-      "matchManagers": [
-        "gomod"
-      ],
-      "automerge": false
     }
   ],
-  "automergeStrategy": "squash"
+  "minimumReleaseAge": "3 days",
+  "prBodyColumns": [
+    "Package",
+    "Type",
+    "Update",
+    "Change",
+    "Age",
+    "Confidence"
+  ],
+  "labels": [
+    "dependencies",
+    "deps:{{{updateType}}}"
+  ]
 }
