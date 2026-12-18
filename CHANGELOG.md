@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.17.0](https://github.com/johnbuluba/stonksnitch/compare/v0.16.0...v0.17.0) (2026-12-18)
+
+
+### Features
+
+* **etoro:** currency conversion fees are the fee of their deposit ([4f2bb2c](https://github.com/johnbuluba/stonksnitch/commit/4f2bb2cf728c8c189f6e08ee72edd8c9101b27aa))
+* **etoro:** record withholding tax on statement dividends ([1d3be2c](https://github.com/johnbuluba/stonksnitch/commit/1d3be2c24c9b475ef4c14674988a0d4c02a4ca97))
+* **ibkr:** opened_on set later reads the history before the oldest statement ([47e039b](https://github.com/johnbuluba/stonksnitch/commit/47e039b8762718ba2c4ccd0654c922463d315257))
+* returns since the first deposit ([61fc488](https://github.com/johnbuluba/stonksnitch/commit/61fc488f3f9a41d22258616ce3fed5dad173e96f))
+* sinks, starting with Actual Budget ([567eed7](https://github.com/johnbuluba/stonksnitch/commit/567eed75d7da92616d67992e5c1ea3bcfa4d681a))
+* **trading212:** trades of instruments no longer held say what they are ([48a96d6](https://github.com/johnbuluba/stonksnitch/commit/48a96d643fe39ad9706044d71bb5b7c3b42ecc50))
+
+
+### Bug Fixes
+
+* **sink:** a run with nothing to send fails, and left-out connections are logged by name ([5578c48](https://github.com/johnbuluba/stonksnitch/commit/5578c48e9da7274b61360e241774fd3d9d687289))
+* **store:** use bun.List for the returns type list ([715c7d6](https://github.com/johnbuluba/stonksnitch/commit/715c7d669415135eec84db93be45fe58e943ae09))
+
 ## [0.16.0](https://github.com/johnbuluba/stonksnitch/compare/v0.15.1...v0.16.0) (2026-12-18)
 
 
