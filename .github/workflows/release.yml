@@ -38,6 +38,12 @@ jobs:
       - id: rp
         uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5
         with:
+          # A pull request opened with the workflow's own token does not
+          # trigger workflows, so the go and chart checks the branch rule on
+          # main requires would never run on the release pull request. A
+          # fine-grained token (contents, pull requests and issues: write, this
+          # repository only) makes it behave like any other pull request.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
