@@ -143,7 +143,7 @@
                 "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
                 "description": "Lower-case letters, digits and dashes, at most 63 characters; unique."
               },
-              "kind": { "type": "string", "enum": ["actual"], "description": "Which sink module writes to the tool." },
+              "kind": { "type": "string", "enum": ["actual", "ghostfolio"], "description": "Which sink module writes to the tool." },
               "interval": { "$ref": "#/definitions/duration", "description": "Time between runs, at least 5m; 1h when left out." },
               "settings": { "$ref": "#/definitions/stringMap", "description": "Sink-specific settings. Values are strings." },
               "secrets": {

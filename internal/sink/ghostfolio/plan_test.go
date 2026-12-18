@@ -1,0 +1,184 @@
+package ghostfolio
+
+import (
+	"testing"
+
+	"github.com/johnbuluba/stonksnitch/internal/store"
+)
+
+func sp(s string) *string { return &s }
+
+func row(ext, ts, typ, class, inst, qty, price, cur, amount string) store.SinkRow {
+	r := store.SinkRow{ExternalID: ext, Time: ts, Account: "a", Type: typ, AssetClass: class, Instrument: inst, Currency: cur}
+	if inst != "" {
+		r.ISIN, r.Name, r.InstrumentCurrency = inst, "Name of "+inst, "USD"
+	}
+	if qty != "" {
+		r.Quantity = sp(qty)
+	}
+	if price != "" {
+		r.Price = sp(price)
+	}
+	if amount != "" {
+		r.Amount = sp(amount)
+	}
+	return r
+}
+
+func byKey(p plan) map[string]planned {
+	m := map[string]planned{}
+	for _, a := range p.Activities {
+		m[a.Key] = a
+	}
+	return m
+}
+
+func TestPlanSendsTradesAtWhatWasPaid(t *testing.T) {
+	buy := row("1", "2025-01-02T10:00:00Z", "BUY", "STOCK", "US1", "4", "250", "USD", "-10.40")
+	buy.Fee, buy.FeeCurrency = sp("0.40"), "USD"
+	// eToro quotes the price in the listing's currency (pence here) and
+	// the money in dollars: the money decides.
+	sell := row("2", "2025-02-03T10:00:00Z", "SELL", "STOCK", "US1", "-4", "300", "USD", "12")
+	p := planHistory([]store.SinkRow{buy, sell})
+	got := byKey(p)
+	b, s := got["a:1"], got["a:2"]
+	if b.Type != "BUY" || b.Instrument != "US1" || b.Quantity.String() != "4" || b.UnitPrice.String() != "2.6" ||
+		b.Fee.String() != "0.4" || b.Currency != "USD" || b.Date != "2025-01-02T10:00:00Z" {
+		t.Errorf("buy %+v", b)
+	}
+	if s.Type != "SELL" || s.Quantity.String() != "4" || s.UnitPrice.String() != "3" {
+		t.Errorf("sell %+v", s)
+	}
+	if len(p.Activities) != 2 {
+		t.Errorf("%d activities", len(p.Activities))
+	}
+}
+
+func TestPlanCombinesCopiedTradesPerInstrumentAndDay(t *testing.T) {
+	r1 := row("1", "2025-01-02T10:00:00Z", "BUY", "STOCK", "US1", "1", "", "USD", "-10")
+	r2 := row("2", "2025-01-02T15:00:00Z", "BUY", "STOCK", "US1", "3", "", "USD", "-50")
+	r3 := row("3", "2025-01-03T10:00:00Z", "BUY", "STOCK", "US1", "1", "", "USD", "-20")
+	own := row("4", "2025-01-02T11:00:00Z", "BUY", "STOCK", "US1", "1", "", "USD", "-15")
+	for _, r := range []*store.SinkRow{&r1, &r2, &r3} {
+		r.Copied = true
+	}
+	p := planHistory([]store.SinkRow{r1, r2, r3, own})
+	if len(p.Activities) != 3 {
+		t.Fatalf("%+v", p.Activities)
+	}
+	got := byKey(p)
+	day := got["a:copy:BUY:US1:USD:2025-01-02"]
+	if day.Quantity.String() != "4" || day.UnitPrice.String() != "15" || !day.Copied || day.Date != "2025-01-02T10:00:00Z" {
+		t.Errorf("combined %+v", day)
+	}
+	if got["a:4"].Copied || got["a:4"].Quantity.String() != "1" {
+		t.Errorf("own trade %+v", got["a:4"])
+	}
+}
+
+func TestPlanPutsWithheldTaxOnTheDividend(t *testing.T) {
+	div := row("1", "2025-03-01T09:00:00Z", "DIVIDEND", "STOCK", "US1", "", "", "USD", "10")
+	tax := row("2", "2025-03-01T09:00:01Z", "WHT", "STOCK", "US1", "", "", "USD", "-1.5")
+	stray := row("3", "2025-04-01T09:00:00Z", "WHT", "STOCK", "US2", "", "", "USD", "-2")
+	p := planHistory([]store.SinkRow{div, tax, stray})
+	got := byKey(p)
+	d := got["a:1"]
+	if d.Type != "DIVIDEND" || d.Quantity.String() != "1" || d.UnitPrice.String() != "10" || d.Fee.String() != "1.5" {
+		t.Errorf("dividend %+v", d)
+	}
+	// Tax without its dividend is a fee of the account.
+	if s := got["a:3"]; s.Type != "FEE" || s.Own != ownFees || s.Fee.String() != "2" {
+		t.Errorf("stray tax %+v", s)
+	}
+	if len(p.Activities) != 2 {
+		t.Errorf("%+v", p.Activities)
+	}
+}
+
+func TestPlanSendsFeesAndRefunds(t *testing.T) {
+	fee := row("1", "2025-03-01T00:00:00Z", "FEE", "CFD", "US1", "", "", "USD", "-0.30")
+	refund := row("2", "2025-03-02T00:00:00Z", "FEE", "CFD", "US1", "", "", "USD", "0.10")
+	interest := row("3", "2025-03-03T00:00:00Z", "INTEREST", "", "", "", "", "USD", "1.20")
+	got := byKey(planHistory([]store.SinkRow{fee, refund, interest}))
+	if f := got["a:1"]; f.Type != "FEE" || f.Own != ownFees || f.Quantity.String() != "0" || f.UnitPrice.String() != "0" || f.Fee.String() != "0.3" {
+		t.Errorf("fee %+v", f)
+	}
+	// Ghostfolio refuses a negative fee: money back is income.
+	if r := got["a:2"]; r.Type != "INTEREST" || r.Quantity.String() != "1" || r.UnitPrice.String() != "0.1" || r.Fee.String() != "0" {
+		t.Errorf("refund %+v", r)
+	}
+	if i := got["a:3"]; i.Type != "INTEREST" || i.UnitPrice.String() != "1.2" {
+		t.Errorf("interest %+v", i)
+	}
+}
+
+func TestPlanSendsAClosedCFDAsItsResult(t *testing.T) {
+	// A short: 20 put up when opening, 26.5 back when closing.
+	open := row("77:open", "2025-01-02T10:00:00Z", "SELL", "CFD", "US1", "10", "5", "USD", "-20")
+	closing := row("77:close", "2025-01-09T10:00:00Z", "BUY", "CFD", "US1", "10", "4", "USD", "26.5")
+	lostOpen := row("78:open", "2025-01-02T10:00:00Z", "BUY", "CFD", "US1", "1", "5", "USD", "-5")
+	lostClose := row("78:close", "2025-01-05T10:00:00Z", "SELL", "CFD", "US1", "1", "4", "USD", "4")
+	lostClose.Fee, lostClose.FeeCurrency = sp("0.25"), "USD"
+	stillOpen := row("79:open", "2025-01-02T10:00:00Z", "BUY", "CFD", "US1", "1", "5", "USD", "-5")
+	p := planHistory([]store.SinkRow{open, closing, lostOpen, lostClose, stillOpen})
+	got := byKey(p)
+	if w := got["a:cfd:77"]; w.Type != "INTEREST" || w.Own != ownCFD || w.UnitPrice.String() != "6.5" || w.Date != "2025-01-09T10:00:00Z" {
+		t.Errorf("won %+v", w)
+	}
+	if l := got["a:cfd:78"]; l.Type != "FEE" || l.Own != ownCFD || l.Fee.String() != "1.25" {
+		t.Errorf("lost %+v", l)
+	}
+	// An open CFD is in the cash balance, not an activity.
+	if len(p.Activities) != 2 || p.Skipped["open CFD"] != 1 {
+		t.Errorf("%+v skipped %v", p.Activities, p.Skipped)
+	}
+}
+
+func TestPlanLeavesCashMovementsToTheBalance(t *testing.T) {
+	rows := []store.SinkRow{
+		row("1", "2025-01-02T10:00:00Z", "DEPOSIT", "", "", "", "", "USD", "100"),
+		row("2", "2025-01-03T10:00:00Z", "WITHDRAWAL", "", "", "", "", "USD", "-10"),
+		row("3", "2025-01-03T10:00:00Z", "FX", "", "", "", "", "USD", "-10"),
+		row("4", "2025-01-03T10:00:00Z", "CORP_ACTION", "STOCK", "US1", "", "", "USD", "0"),
+		row("5", "2025-01-03T10:00:00Z", "BUY", "STOCK", "", "1", "", "USD", "-3"),
+	}
+	p := planHistory(rows)
+	if len(p.Activities) != 0 || p.Skipped["trade without instrument"] != 1 {
+		t.Errorf("%+v skipped %v", p.Activities, p.Skipped)
+	}
+}
+
+func TestPlanKeysAreStable(t *testing.T) {
+	rows := []store.SinkRow{
+		row("2", "2025-02-03T10:00:00Z", "SELL", "STOCK", "US1", "-4", "", "USD", "12"),
+		row("1", "2025-01-02T10:00:00Z", "BUY", "STOCK", "US1", "4", "", "USD", "-10"),
+	}
+	a, b := planHistory(rows), planHistory([]store.SinkRow{rows[1], rows[0]})
+	if len(a.Activities) != 2 || a.Activities[0].Key != b.Activities[0].Key || a.Activities[0].Key != "a:1" {
+		t.Errorf("%+v vs %+v", a.Activities, b.Activities)
+	}
+}
+
+func TestPlanCombinesCopiedCFDResultsPerDay(t *testing.T) {
+	var rows []store.SinkRow
+	add := func(id, closeAt, amountIn, amountOut string) {
+		o := row(id+":open", "2025-01-02T10:00:00Z", "BUY", "CFD", "US1", "1", "", "USD", amountIn)
+		c := row(id+":close", closeAt, "SELL", "CFD", "US1", "1", "", "USD", amountOut)
+		o.Copied, c.Copied = true, true
+		rows = append(rows, o, c)
+	}
+	add("1", "2025-01-09T10:00:00Z", "-10", "13") // +3
+	add("2", "2025-01-09T16:00:00Z", "-10", "9")  // -1
+	add("3", "2025-01-10T10:00:00Z", "-10", "8")  // -2
+	p := planHistory(rows)
+	got := byKey(p)
+	if len(p.Activities) != 2 {
+		t.Fatalf("%+v", p.Activities)
+	}
+	if d := got["a:copy:cfd:USD:2025-01-09"]; d.Type != "INTEREST" || d.UnitPrice.String() != "2" || !d.Copied || d.Date != "2025-01-09T10:00:00Z" {
+		t.Errorf("9th %+v", d)
+	}
+	if d := got["a:copy:cfd:USD:2025-01-10"]; d.Type != "FEE" || d.Fee.String() != "2" {
+		t.Errorf("10th %+v", d)
+	}
+}

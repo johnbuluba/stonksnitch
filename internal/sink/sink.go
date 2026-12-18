@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/johnbuluba/stonksnitch/internal/store"
 )
 
 // Value is what one connection's accounts are worth together, in the base
@@ -47,6 +49,30 @@ type Sink interface {
 	// Push writes the values. It tries every value and returns an error
 	// naming the ones that failed.
 	Push(ctx context.Context, cfg Config, values []Value) (Result, error)
+}
+
+// Account maps a connection to the tool's account it goes to.
+type Account struct {
+	Connection string
+	// To is the tool's account, as the configuration names it.
+	To string
+}
+
+// History is what a history sink reads: a connection's history, read at
+// one moment, and whether the figures are being rebuilt.
+type History interface {
+	SinkHistory(ctx context.Context, connection string) (store.SinkHistory, error)
+	Rebuilding(ctx context.Context) (bool, error)
+}
+
+// HistorySink is a kind of sink that copies the history of the accounts,
+// not only their values; the runner calls PushHistory instead of Push.
+type HistorySink interface {
+	Sink
+	// PushHistory brings the tool's accounts up to date with the history.
+	// A run may stop part way: the next one carries on from what the tool
+	// holds then.
+	PushHistory(ctx context.Context, cfg Config, data History, accounts []Account) (Result, error)
 }
 
 var (

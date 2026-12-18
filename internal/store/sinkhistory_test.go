@@ -1,0 +1,89 @@
+package store
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/johnbuluba/stonksnitch/internal/model"
+)
+
+func TestSinkHistoryReadsRowsCashAndPricesOfOneConnection(t *testing.T) {
+	s := testStore(t)
+	if err := s.UpsertRates(ctx, []Rate{{Day: date(2026, 1, 2), Currency: "USD", Rate: dec("1.25")}}); err != nil {
+		t.Fatal(err)
+	}
+	day := date(2026, 1, 2)
+	share := model.InstrumentRef{Key: "1", ISIN: "US0000000001", Ticker: "ABC", Market: "US", Name: "Abc", Kind: model.Stock, Currency: "USD"}
+	unlisted := model.InstrumentRef{Key: "2", Ticker: "XYZ", Market: "GB", Name: "Xyz", Kind: model.Stock, Currency: "GBP"}
+	recs := model.Records{
+		Snapshots: []model.AccountDate{{Account: "a", Date: day}},
+		Positions: []model.Position{
+			{Account: "a", Date: day, Key: "p1", Symbol: "ABC", AssetClass: model.Stock, Quantity: dec("2"), Price: dec("50"),
+				Currency: "USD", Equity: dec("100"), Exposure: dec("100"), Leverage: 1, Side: "long", Instrument: share, Form: model.FormAsset},
+			// A contract counts as money, not as a holding.
+			{Account: "a", Date: day, Key: "p2", Symbol: "ABC", AssetClass: model.CFD, Quantity: dec("10"), Price: dec("50"),
+				Currency: "USD", Equity: dec("25"), Exposure: dec("500"), Leverage: 5, Side: "short", Instrument: share, Form: model.FormContract},
+		},
+		Cash: []model.Cash{{Account: "a", Date: day, Currency: "USD", Bucket: model.BucketAvailable, Amount: dec("100")}},
+		Transactions: []model.Transaction{
+			{Account: "a", ExternalID: "t2", Time: at(2025, 6, 1), Type: model.Buy, AssetClass: model.Stock, Symbol: "XYZ",
+				Quantity: ndec("3"), Price: ndec("1.5"), Currency: "GBP", Amount: ndec("-4.5"), Instrument: unlisted},
+			{Account: "a", ExternalID: "t1", Time: at(2025, 5, 1), Type: model.Buy, AssetClass: model.Stock, Symbol: "ABC",
+				Quantity: ndec("2"), Price: ndec("40"), Currency: "USD", Amount: ndec("-80"), Fee: ndec("1"), FeeCurrency: "USD",
+				Copied: true, Instrument: share},
+			{Account: "a", ExternalID: "t3", Time: at(2025, 7, 1), Type: model.Deposit, Currency: "USD", Amount: ndec("200")},
+		},
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "sink"), 1, recs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyRecords(ctx, "other", rawDoc(t, s, "other", "sink"), 1, model.Records{Transactions: []model.Transaction{
+		{Account: "a", ExternalID: "o1", Time: at(2025, 5, 1), Type: model.Deposit, Currency: "USD", Amount: ndec("1")}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := s.SinkHistory(ctx, "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Rows) != 3 {
+		t.Fatalf("rows %+v", h.Rows)
+	}
+	first, second, cash := h.Rows[0], h.Rows[1], h.Rows[2]
+	if first.ExternalID != "t1" || first.Time != "2025-05-01T12:00:00Z" || first.Instrument != "US0000000001" ||
+		first.InstrumentCurrency != "USD" || str(first.Quantity) != "2" || str(first.Amount) != "-80" || str(first.Fee) != "1" || !first.Copied {
+		t.Errorf("first %+v", first)
+	}
+	// Without an ISIN, the ticker and the market name the instrument.
+	if second.Instrument != "XYZ:GB" || second.ISIN != "" || second.Name != "Xyz" {
+		t.Errorf("second %+v", second)
+	}
+	if cash.Type != model.Deposit || cash.Instrument != "" {
+		t.Errorf("cash %+v", cash)
+	}
+	// 100 USD of cash and 25 USD of contract, at 1.25: 100 EUR.
+	if h.Day != "2026-01-02" || str(h.Cash) != "100.00" {
+		t.Errorf("day %s cash %v", h.Day, str(h.Cash))
+	}
+	if len(h.Prices) != 1 || h.Prices[0] != (SinkPrice{Instrument: "US0000000001", Day: "2026-01-02", Price: "50", Currency: "USD"}) {
+		t.Errorf("prices %+v", h.Prices)
+	}
+}
+
+func TestSinkHistoryRefusesWhileRebuilding(t *testing.T) {
+	s := testStore(t)
+	if err := s.SetRebuilding(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SinkHistory(ctx, "c"); !errors.Is(err, ErrRebuilding) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestSinkHistoryOfAConnectionWithoutSnapshots(t *testing.T) {
+	s := testStore(t)
+	h, err := s.SinkHistory(ctx, "c")
+	if err != nil || h.Day != "" || h.Cash != nil || len(h.Rows) != 0 {
+		t.Fatalf("%+v %v", h, err)
+	}
+}

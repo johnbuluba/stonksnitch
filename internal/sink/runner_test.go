@@ -39,6 +39,31 @@ func (d *fakeData) Rebuilding(context.Context) (bool, error) { return d.rebuildi
 func (d *fakeData) ConnectionValues(context.Context) ([]store.ConnectionValue, error) {
 	return d.values, nil
 }
+func (d *fakeData) SinkHistory(_ context.Context, connection string) (store.SinkHistory, error) {
+	return store.SinkHistory{Connection: connection}, nil
+}
+
+// fakeHistory is a history sink: it records what it was given.
+type fakeHistory struct {
+	accounts []Account
+	deadline time.Duration
+	data     History
+}
+
+func (f *fakeHistory) Kind() string                                          { return "fake-history" }
+func (f *fakeHistory) Check(Config) error                                    { return nil }
+func (f *fakeHistory) Push(context.Context, Config, []Value) (Result, error) { panic("Push called") }
+func (f *fakeHistory) PushHistory(ctx context.Context, _ Config, data History, accounts []Account) (Result, error) {
+	f.accounts, f.data = accounts, data
+	if d, ok := ctx.Deadline(); ok {
+		f.deadline = time.Until(d)
+	}
+	return Result{Written: 7, Unchanged: 3}, nil
+}
+
+var history = &fakeHistory{}
+
+func init() { Register(history) }
 
 func sp(s string) *string { return &s }
 
@@ -145,6 +170,24 @@ func TestRunnerFailsWhenNothingCanBeSent(t *testing.T) {
 		t.Errorf("pushes %+v", fake.pushes)
 	}
 	if st := r.Statuses()[0]; st.OK || !strings.Contains(st.Error, "nothing to send") || !strings.Contains(st.Error, "etoro has no priced value") {
+		t.Errorf("status %+v", st)
+	}
+}
+
+func TestRunnerGivesAHistorySinkItsAccountsAndTheData(t *testing.T) {
+	d := &fakeData{}
+	cfg := config.Sink{Name: "folio", Kind: "fake-history", Interval: time.Hour,
+		Accounts: []config.SinkAccount{{Connection: "etoro", To: "eToro"}, {Connection: "ibkr", To: "IBKR"}}}
+	r := newRunner(t, d, cfg)
+	r.RunDue(ctx, time.Now())
+	if len(history.accounts) != 2 || history.accounts[0] != (Account{Connection: "etoro", To: "eToro"}) || history.data != d {
+		t.Fatalf("accounts %+v data %v", history.accounts, history.data)
+	}
+	// A first copy of a long history takes minutes.
+	if history.deadline < 20*time.Minute {
+		t.Errorf("deadline %s", history.deadline)
+	}
+	if st := r.Statuses()[0]; !st.OK || st.Written != 7 || st.Unchanged != 3 {
 		t.Errorf("status %+v", st)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/johnbuluba/stonksnitch/internal/server"
 	"github.com/johnbuluba/stonksnitch/internal/sink"
 	_ "github.com/johnbuluba/stonksnitch/internal/sink/actual"
+	_ "github.com/johnbuluba/stonksnitch/internal/sink/ghostfolio"
 	"github.com/johnbuluba/stonksnitch/internal/source"
 	_ "github.com/johnbuluba/stonksnitch/internal/source/etoro"
 	_ "github.com/johnbuluba/stonksnitch/internal/source/freedom24"

@@ -16,7 +16,7 @@ import (
 
 // Data is what the runner reads.
 type Data interface {
-	Rebuilding(ctx context.Context) (bool, error)
+	History
 	ConnectionValues(ctx context.Context) ([]store.ConnectionValue, error)
 }
 
@@ -53,8 +53,12 @@ type Runner struct {
 	Finished func(name, kind string, ok bool, d time.Duration)
 }
 
-// pushTimeout bounds one run of a sink.
-const pushTimeout = 2 * time.Minute
+// pushTimeout bounds one run of a sink; historyTimeout one of a history
+// sink, whose first run copies years of history.
+const (
+	pushTimeout    = 2 * time.Minute
+	historyTimeout = 30 * time.Minute
+)
 
 // NewRunner prepares the sinks; one that cannot be used gets a problem and
 // never runs.
@@ -133,6 +137,18 @@ func (r *Runner) RunDue(ctx context.Context, now time.Time) {
 }
 
 func (r *Runner) run(ctx context.Context, c *configured, all []store.ConnectionValue, now time.Time) {
+	if hs, ok := c.sink.(HistorySink); ok {
+		accounts := make([]Account, len(c.cfg.Accounts))
+		for i, a := range c.cfg.Accounts {
+			accounts[i] = Account{Connection: a.Connection, To: a.To}
+		}
+		start := time.Now()
+		pctx, cancel := context.WithTimeout(ctx, historyTimeout)
+		res, err := hs.PushHistory(pctx, r.config(c.cfg), r.data, accounts)
+		cancel()
+		r.finish(c, now, res, err, nil, time.Since(start))
+		return
+	}
 	byConn := make(map[string]store.ConnectionValue, len(all))
 	for _, v := range all {
 		byConn[v.Connection] = v
@@ -172,7 +188,11 @@ func (r *Runner) run(ctx context.Context, c *configured, all []store.ConnectionV
 	if len(left) > 0 && len(values) > 0 {
 		r.log.Warn("sink left connections out", "sink", c.cfg.Name, "why", strings.Join(left, "; "))
 	}
+	r.finish(c, now, res, err, left, took)
+}
 
+// finish records a run's outcome, logs it and reports it to the metrics.
+func (r *Runner) finish(c *configured, now time.Time, res Result, err error, left []string, took time.Duration) {
 	r.mu.Lock()
 	c.st.LastRun, c.st.Written, c.st.Unchanged = now, res.Written, res.Unchanged
 	c.st.Note = ""
