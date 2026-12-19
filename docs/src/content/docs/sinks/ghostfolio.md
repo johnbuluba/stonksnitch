@@ -88,10 +88,11 @@ or are gone. A changed activity is removed and added again.
 2. **Enough memory for Ghostfolio.** Node.js gives Ghostfolio about 1 GiB of heap by
    default, which about 2,000 activities exceed while it works out a portfolio. Raise
    it with `NODE_OPTIONS=--max-old-space-size=<MiB>` and a memory limit about 1 GiB
-   above that. Measured on one instance: with a 3 GiB heap, about 8,000 activities
-   still ran Ghostfolio out of memory while it recalculated in the background, and a
-   recalculation took over a minute. A large history needs more, and Ghostfolio stays
-   slow at that size.
+   above that. Measured on one instance (Ghostfolio 3.106): about 8,000 activities ran
+   a 3 GiB heap out of memory, and about 21,600 a 10 GiB one, both while Ghostfolio
+   recalculated in the background after the import. At that size a recalculation
+   takes one to two minutes and some of Ghostfolio's pages answer with errors, so a
+   history of tens of thousands of activities is more than Ghostfolio handles well.
 3. **Configure the sink:**
 
    ```yaml
