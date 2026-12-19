@@ -100,19 +100,14 @@ func (p *planner) get(key string, r store.SinkRow, typ string) *group {
 	return g
 }
 
-// key is the activity's key: the row's own, or, for what was done through
-// a copy of another trader, one per account, kind, instrument, currency
-// and day, which keeps Ghostfolio's activities to a number it can handle.
-func key(r store.SinkRow, kind, inst string) string {
-	if r.Copied {
-		return r.Account + ":copy:" + kind + ":" + inst + ":" + r.Currency + ":" + r.Time[:10]
-	}
+// key is the activity's key: every row is an activity of its own.
+func key(r store.SinkRow) string {
 	return r.Account + ":" + r.ExternalID
 }
 
 // own sends money in or out of the account that is not a holding: a fee,
-// money back, interest, a contract's dividend. They are added up per day:
-// one by one, an overnight fee of a few cents says nothing.
+// money back, interest, a contract's dividend. Its key adds which to the
+// row's, as a trade can send its fee on its own next to itself.
 func (p *planner) own(r store.SinkRow, which string, amount decimal.Decimal) {
 	if amount.IsZero() {
 		return
@@ -121,15 +116,8 @@ func (p *planner) own(r store.SinkRow, which string, amount decimal.Decimal) {
 	if amount.IsNegative() {
 		typ = model.Fee
 	}
-	k := key(r, which+":"+typ, "")
-	if !r.Copied {
-		k = r.Account + ":day:" + which + ":" + typ + ":" + r.Currency + ":" + r.Time[:10]
-	}
-	g := p.get(k, r, typ)
+	g := p.get(key(r)+":"+which, r, typ)
 	g.Own, g.Instrument = which, ""
-	if !r.Copied {
-		g.Date = r.Time[:10] + "T00:00:00Z"
-	}
 	g.money = g.money.Add(amount.Abs())
 }
 
@@ -203,10 +191,10 @@ func planHistory(held map[string]bool, rows []store.SinkRow) plan {
 				// one in another goes on its own.
 				charged, _ := num(r.Fee)
 				own := r
-				own.ExternalID, own.Currency = r.ExternalID+":fee", r.FeeCurrency
+				own.Currency = r.FeeCurrency
 				p.own(own, ownFees, charged.Abs().Neg())
 			}
-			g := p.get(key(r, r.Type, r.Instrument), r, r.Type)
+			g := p.get(key(r), r, r.Type)
 			g.Quantity = g.Quantity.Add(qty.Abs())
 			g.money = g.money.Add(money)
 			g.Fee = g.Fee.Add(f)
@@ -219,7 +207,7 @@ func planHistory(held map[string]bool, rows []store.SinkRow) plan {
 				p.own(r, ownFees, amount)
 				continue
 			}
-			k := key(r, model.Dividend, r.Instrument)
+			k := key(r)
 			g := p.get(k, r, model.Dividend)
 			g.money = g.money.Add(amount)
 			tk := taxKey(r)
@@ -244,8 +232,7 @@ func planHistory(held map[string]bool, rows []store.SinkRow) plan {
 		p.own(r, ownFees, amount)
 	}
 
-	// A closed contract becomes its result; those made through a copy are
-	// added up per account, currency and day of closing.
+	// A closed contract becomes its result.
 	var keys []string
 	for _, k := range p.order {
 		g := p.groups[k]
@@ -266,22 +253,8 @@ func planHistory(held map[string]bool, rows []store.SinkRow) plan {
 			p.skipped["CFD closed without its opening"]++
 			continue
 		}
-		if !g.Copied {
-			g.Type = "result"
-			keys = append(keys, k)
-			continue
-		}
-		dk := g.Account + ":copy:cfd:" + g.Currency + ":" + g.Date[:10]
-		d, ok := p.groups[dk]
-		if !ok {
-			d = &group{planned: g.planned}
-			d.Key, d.Type = dk, "result"
-			p.groups[dk] = d
-			keys = append(keys, dk)
-		} else if g.Date < d.Date {
-			d.Date = g.Date
-		}
-		d.money = d.money.Add(g.money)
+		g.Type = "result"
+		keys = append(keys, k)
 	}
 
 	out := plan{Skipped: p.skipped}

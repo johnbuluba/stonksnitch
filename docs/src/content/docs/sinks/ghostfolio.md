@@ -14,8 +14,8 @@ date. You no longer import CSV files by hand.
 |---|---|
 | Buys and sells of shares, ETFs and crypto | `BUY` and `SELL`, with the trade's fee |
 | Dividends | `DIVIDEND`, with the tax withheld on the same holding and day as its fee |
-| Fees (overnight fees, stamp duty, spreads) | `FEE`, one per day |
-| Money back and interest | `INTEREST`, one per day, as Ghostfolio has no negative fee |
+| Fees (overnight fees, stamp duty, spreads) | `FEE` |
+| Money back and interest | `INTEREST`, as Ghostfolio has no negative fee |
 | A closed CFD | its result on the day it closed: `INTEREST` for a profit, `FEE` for a loss |
 | An option no longer held | its result on its last trade: `INTEREST` for a profit, `FEE` for a loss |
 | Deposits, withdrawals, transfers, exchanges | nothing: they are part of the account's **cash balance** |
@@ -51,17 +51,16 @@ as holdings or in the allocation charts.
 Options that stonksnitch can't tie to an instrument are treated the same way. Once an
 option is no longer held, sold or expired, its trades become one result.
 
-### Small and copied activities are combined
+### Every row is an activity
 
-Copying another trader on eToro makes many small trades, often several per instrument
-a day. Ghostfolio works out the whole portfolio from its activities, and tens of
-thousands of them make it slow, or run it out of memory. So what was done through a
-copy is combined: one activity per account, kind, instrument, currency and day, at
-the average price. Your own trades stay one activity each. Combined activities carry
+Each trade, fee, dividend and interest payment becomes an activity of its own, at its
+own time: nothing is added up. Trades made by copying another trader on eToro carry
 the tag **Copy trading**, so you can filter them.
 
-Fees, money back and interest are added up per day too, as an overnight fee of a few
-cents says nothing on its own.
+Copy trading makes many small trades, and eToro charges an overnight fee per CFD per
+night, so an eToro account can bring tens of thousands of activities. Ghostfolio works
+out the whole portfolio from its activities, and at that size it is slow and needs a
+lot of memory (see below).
 
 ## Keeping it in sync
 
@@ -87,9 +86,12 @@ or are gone. A changed activity is removed and added again.
    user was made, the one you sign in with. The sink signs in with it too. The user needs to be allowed to create activities, as every
    user is on a self-hosted instance.
 2. **Enough memory for Ghostfolio.** Node.js gives Ghostfolio about 1 GiB of heap by
-   default, which a few thousand activities exceed while it works out a portfolio.
-   For a history of that size, give it more: `NODE_OPTIONS=--max-old-space-size=3072`
-   and a 4 GiB memory limit.
+   default, which about 2,000 activities exceed while it works out a portfolio. Raise
+   it with `NODE_OPTIONS=--max-old-space-size=<MiB>` and a memory limit about 1 GiB
+   above that. Measured on one instance: with a 3 GiB heap, about 8,000 activities
+   still ran Ghostfolio out of memory while it recalculated in the background, and a
+   recalculation took over a minute. A large history needs more, and Ghostfolio stays
+   slow at that size.
 3. **Configure the sink:**
 
    ```yaml

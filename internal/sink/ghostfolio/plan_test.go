@@ -54,22 +54,21 @@ func TestPlanSendsTradesAtWhatWasPaid(t *testing.T) {
 	}
 }
 
-func TestPlanCombinesCopiedTradesPerInstrumentAndDay(t *testing.T) {
+func TestPlanSendsCopiedTradesOneByOne(t *testing.T) {
 	r1 := row("1", "2025-01-02T10:00:00Z", "BUY", "STOCK", "US1", "1", "", "USD", "-10")
-	r2 := row("2", "2025-01-02T15:00:00Z", "BUY", "STOCK", "US1", "3", "", "USD", "-50")
+	r2 := row("2", "2025-01-02T15:00:00Z", "BUY", "STOCK", "US1", "2", "", "USD", "-50")
 	r3 := row("3", "2025-01-03T10:00:00Z", "BUY", "STOCK", "US1", "1", "", "USD", "-20")
 	own := row("4", "2025-01-02T11:00:00Z", "BUY", "STOCK", "US1", "1", "", "USD", "-15")
 	for _, r := range []*store.SinkRow{&r1, &r2, &r3} {
 		r.Copied = true
 	}
 	p := planHistory(nil, []store.SinkRow{r1, r2, r3, own})
-	if len(p.Activities) != 3 {
+	if len(p.Activities) != 4 {
 		t.Fatalf("%+v", p.Activities)
 	}
 	got := byKey(p)
-	day := got["a:copy:BUY:US1:USD:2025-01-02"]
-	if day.Quantity.String() != "4" || day.UnitPrice.String() != "15" || !day.Copied || day.Date != "2025-01-02T10:00:00Z" {
-		t.Errorf("combined %+v", day)
+	if c := got["a:2"]; c.Quantity.String() != "2" || c.UnitPrice.String() != "25" || !c.Copied || c.Date != "2025-01-02T15:00:00Z" {
+		t.Errorf("copied %+v", c)
 	}
 	if got["a:4"].Copied || got["a:4"].Quantity.String() != "1" {
 		t.Errorf("own trade %+v", got["a:4"])
@@ -87,7 +86,7 @@ func TestPlanPutsWithheldTaxOnTheDividend(t *testing.T) {
 		t.Errorf("dividend %+v", d)
 	}
 	// Tax without its dividend is a fee of the account.
-	if s := got["a:day:fees:FEE:USD:2025-04-01"]; s.Type != "FEE" || s.Own != ownFees || s.Fee.String() != "2" {
+	if s := got["a:3:fees"]; s.Type != "FEE" || s.Own != ownFees || s.Fee.String() != "2" {
 		t.Errorf("stray tax %+v", s)
 	}
 	if len(p.Activities) != 2 {
@@ -101,19 +100,22 @@ func TestPlanSendsFeesAndRefunds(t *testing.T) {
 	interest := row("3", "2025-03-03T00:00:00Z", "INTEREST", "", "", "", "", "USD", "1.20")
 	again := row("4", "2025-03-01T12:00:00Z", "FEE", "CFD", "US1", "", "", "USD", "-0.20")
 	got := byKey(planHistory(nil, []store.SinkRow{fee, refund, interest, again}))
-	// The fees of a day are one activity: one by one they say nothing.
-	if f := got["a:day:fees:FEE:USD:2025-03-01"]; f.Type != "FEE" || f.Own != ownFees || f.Quantity.String() != "0" ||
-		f.UnitPrice.String() != "0" || f.Fee.String() != "0.5" || f.Date != "2025-03-01T00:00:00Z" {
+	if f := got["a:1:fees"]; f.Type != "FEE" || f.Own != ownFees || f.Quantity.String() != "0" ||
+		f.UnitPrice.String() != "0" || f.Fee.String() != "0.3" || f.Date != "2025-03-01T00:00:00Z" {
 		t.Errorf("fee %+v", f)
 	}
+	// Each fee is its own activity, at its own time.
+	if f := got["a:4:fees"]; f.Fee.String() != "0.2" || f.Date != "2025-03-01T12:00:00Z" {
+		t.Errorf("second fee %+v", f)
+	}
 	// Ghostfolio refuses a negative fee: money back is income.
-	if r := got["a:day:fees:INTEREST:USD:2025-03-02"]; r.Type != "INTEREST" || r.Quantity.String() != "1" || r.UnitPrice.String() != "0.1" || r.Fee.String() != "0" {
+	if r := got["a:2:fees"]; r.Type != "INTEREST" || r.Quantity.String() != "1" || r.UnitPrice.String() != "0.1" || r.Fee.String() != "0" {
 		t.Errorf("refund %+v", r)
 	}
-	if i := got["a:day:fees:INTEREST:USD:2025-03-03"]; i.Type != "INTEREST" || i.UnitPrice.String() != "1.2" {
+	if i := got["a:3:fees"]; i.Type != "INTEREST" || i.UnitPrice.String() != "1.2" {
 		t.Errorf("interest %+v", i)
 	}
-	if len(got) != 3 {
+	if len(got) != 4 {
 		t.Errorf("%d activities", len(got))
 	}
 }
@@ -165,7 +167,7 @@ func TestPlanKeysAreStable(t *testing.T) {
 	}
 }
 
-func TestPlanCombinesCopiedCFDResultsPerDay(t *testing.T) {
+func TestPlanSendsEachCopiedCFDAsItsOwnResult(t *testing.T) {
 	var rows []store.SinkRow
 	add := func(id, closeAt, amountIn, amountOut string) {
 		o := row(id+":open", "2025-01-02T10:00:00Z", "BUY", "CFD", "US1", "1", "", "USD", amountIn)
@@ -178,14 +180,17 @@ func TestPlanCombinesCopiedCFDResultsPerDay(t *testing.T) {
 	add("3", "2025-01-10T10:00:00Z", "-10", "8")  // -2
 	p := planHistory(nil, rows)
 	got := byKey(p)
-	if len(p.Activities) != 2 {
+	if len(p.Activities) != 3 {
 		t.Fatalf("%+v", p.Activities)
 	}
-	if d := got["a:copy:cfd:USD:2025-01-09"]; d.Type != "INTEREST" || d.UnitPrice.String() != "2" || !d.Copied || d.Date != "2025-01-09T10:00:00Z" {
-		t.Errorf("9th %+v", d)
+	if d := got["a:cfd:1"]; d.Type != "INTEREST" || d.UnitPrice.String() != "3" || !d.Copied || d.Date != "2025-01-09T10:00:00Z" {
+		t.Errorf("1 %+v", d)
 	}
-	if d := got["a:copy:cfd:USD:2025-01-10"]; d.Type != "FEE" || d.Fee.String() != "2" {
-		t.Errorf("10th %+v", d)
+	if d := got["a:cfd:2"]; d.Type != "FEE" || d.Fee.String() != "1" || d.Date != "2025-01-09T16:00:00Z" {
+		t.Errorf("2 %+v", d)
+	}
+	if d := got["a:cfd:3"]; d.Type != "FEE" || d.Fee.String() != "2" {
+		t.Errorf("3 %+v", d)
 	}
 }
 
@@ -196,7 +201,7 @@ func TestPlanSendsAFeeInAnotherCurrencyOnItsOwn(t *testing.T) {
 	if b := got["a:1"]; b.Type != "BUY" || !b.Fee.IsZero() || b.UnitPrice.String() != "2.5" {
 		t.Errorf("buy %+v", b)
 	}
-	if f := got["a:day:fees:FEE:EUR:2025-01-02"]; f.Type != "FEE" || f.Own != ownFees || f.Currency != "EUR" || f.Fee.String() != "1.2" {
+	if f := got["a:1:fees"]; f.Type != "FEE" || f.Own != ownFees || f.Currency != "EUR" || f.Fee.String() != "1.2" {
 		t.Errorf("fee %+v", f)
 	}
 }

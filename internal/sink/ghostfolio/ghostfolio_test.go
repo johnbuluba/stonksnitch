@@ -172,7 +172,7 @@ func history() *fakeData {
 
 var accounts = []sink.Account{{Connection: "etoro", To: "eToro"}}
 
-// dayAfter is a time n days after 2020-01-01: fees are added up per day.
+// dayAfter is a time n days after 2020-01-01.
 func dayAfter(n int) string {
 	return time.Date(2020, 1, 1, 10, 0, 0, 0, time.UTC).AddDate(0, 0, n).Format("2006-01-02T15:04:05Z")
 }
