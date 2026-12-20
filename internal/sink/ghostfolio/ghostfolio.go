@@ -28,6 +28,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/johnbuluba/stonksnitch/internal/model"
 	"github.com/johnbuluba/stonksnitch/internal/sink"
 	"github.com/johnbuluba/stonksnitch/internal/store"
 )
@@ -496,6 +497,7 @@ func build(connection, accountID, base string, plan []planned, symbols map[strin
 	for _, p := range prices {
 		pricesOf[p.Instrument] = append(pricesOf[p.Instrument], p)
 	}
+	names := namesOf(plan)
 	out := make([]activity, 0, len(plan))
 	for _, p := range plan {
 		x := activity{AccountID: accountID, Currency: p.Currency, Date: p.Date, Type: p.Type, Tags: []string{},
@@ -506,7 +508,7 @@ func build(connection, accountID, base string, plan []planned, symbols map[strin
 		if s, ok := symbols[p.Instrument]; ok && p.Instrument != "" {
 			x.DataSource, x.Symbol = s.DataSource, s.Symbol
 		} else {
-			prof := own(connection, base, p, pricesOf[p.Instrument])
+			prof := own(connection, base, p, names[p.Instrument], pricesOf[p.Instrument])
 			x.DataSource, x.Symbol = prof.DataSource, prof.Symbol
 			profiles[prof.Symbol] = prof
 		}
@@ -516,10 +518,30 @@ func build(connection, accountID, base string, plan []planned, symbols map[strin
 	return out, profiles
 }
 
+// namesOf names each instrument after its trades, else its ticker: other
+// rows, such as a dividend, carry the broker's description as their name.
+func namesOf(plan []planned) map[string]string {
+	names, fromTrade := map[string]string{}, map[string]bool{}
+	for _, p := range plan {
+		if p.Instrument == "" || fromTrade[p.Instrument] {
+			continue
+		}
+		switch {
+		case (p.Type == model.Buy || p.Type == model.Sell) && p.Name != "":
+			names[p.Instrument], fromTrade[p.Instrument] = p.Name, true
+		case p.Ticker != "":
+			names[p.Instrument] = p.Ticker
+		case names[p.Instrument] == "":
+			names[p.Instrument] = p.Name
+		}
+	}
+	return names
+}
+
 // own is the sink's own instrument for an activity: the connection's fees
 // and interest, its contracts' results, or an instrument Ghostfolio has no
 // prices for, priced as the broker valued it.
-func own(connection, base string, p planned, prices []store.SinkPrice) assetProfile {
+func own(connection, base string, p planned, name string, prices []store.SinkPrice) assetProfile {
 	switch p.Own {
 	case ownFees:
 		return assetProfile{Symbol: uuid.NewSHA1(namespace, []byte(connection+":fees")).String(), DataSource: "MANUAL",
@@ -531,10 +553,6 @@ func own(connection, base string, p planned, prices []store.SinkPrice) assetProf
 	currency := p.InstrumentCurrency
 	if currency == "" {
 		currency = p.Currency
-	}
-	name := p.Name
-	if name == "" {
-		name = p.Ticker
 	}
 	prof := assetProfile{Symbol: uuid.NewSHA1(namespace, []byte("instrument:"+p.Instrument)).String(), DataSource: "MANUAL",
 		Currency: currency, Name: name, MarketData: []marketPrice{}}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/johnbuluba/stonksnitch/internal/sink"
 	"github.com/johnbuluba/stonksnitch/internal/store"
+	"github.com/shopspring/decimal"
 )
 
 var ctx = context.Background()
@@ -402,5 +403,26 @@ func TestCheck(t *testing.T) {
 	}
 	if err := (Ghostfolio{}).Check(sink.Config{Settings: map[string]string{"url": "ghostfolio"}, Secrets: map[string]string{"access_token": "x"}}); err == nil {
 		t.Error("accepted a url without a scheme")
+	}
+}
+
+func TestAManualInstrumentIsNamedAfterItsTradesNotItsDividends(t *testing.T) {
+	day := func(d string) string { return d + "T10:00:00Z" }
+	sell := planned{Key: "a:1", Type: "SELL", Instrument: "BLK:US", Ticker: "BLK.US", Currency: "USD", Date: day("2025-06-12"),
+		Quantity: decimal.NewFromInt(1), UnitPrice: decimal.NewFromInt(984)}
+	div := planned{Key: "a:2", Type: "DIVIDEND", Instrument: "BLK:US", Ticker: "BLK.US", Name: "Dividends on security (Blackrock (BLK.US))",
+		Currency: "USD", Date: day("2025-06-24"), Quantity: decimal.NewFromInt(1), UnitPrice: decimal.NewFromInt(5)}
+	_, profiles := build("f24", "acct", "EUR", []planned{sell, div}, nil, nil)
+	for _, p := range profiles {
+		if p.Name != "BLK.US" {
+			t.Errorf("without a trade's name: %q", p.Name)
+		}
+	}
+	sell.Name = "BlackRock Inc"
+	_, profiles = build("f24", "acct", "EUR", []planned{div, sell, div}, nil, nil)
+	for _, p := range profiles {
+		if p.Name != "BlackRock Inc" {
+			t.Errorf("with a trade's name: %q", p.Name)
+		}
 	}
 }
