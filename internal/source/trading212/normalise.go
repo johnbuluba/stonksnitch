@@ -331,6 +331,11 @@ func order(account string, item map[string]any, env source.Env, recs *model.Reco
 		if x.Price, err = optional(fill, "price", what); err != nil {
 			return err
 		}
+		// The price is in the instrument's currency, as on every fill; no
+		// money moves in the account's.
+		if ref.Currency != "" {
+			x.Currency = ref.Currency
+		}
 		recs.Transactions = append(recs.Transactions, x)
 		return nil
 	}
@@ -360,6 +365,11 @@ func order(account string, item map[string]any, env source.Env, recs *model.Reco
 	if x.Currency == ref.Currency {
 		if x.Price, err = optional(fill, "price", what); err != nil {
 			return err
+		}
+		// The price is in the instrument's currency, as on every fill; no
+		// money moves in the account's.
+		if ref.Currency != "" {
+			x.Currency = ref.Currency
 		}
 	}
 	taxes, _ := impact["taxes"].([]any)
