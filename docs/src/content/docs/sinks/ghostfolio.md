@@ -16,6 +16,7 @@ date. You no longer import CSV files by hand.
 | Dividends | `DIVIDEND`, one per holding and pay date, with the tax withheld as its fee |
 | Fees (overnight fees, stamp duty, spreads) | `FEE`, one per month |
 | Money back and interest | `INTEREST`, one per month, as Ghostfolio has no negative fee |
+| Shares a corporate action moves, when the broker gives their number (Trading 212's splits and share handouts) | `SELL` of the old shares and `BUY` of the new, at the broker's price, which carries their cost across; shares handed out arrive at no cost |
 | A closed CFD | its result on the day it closed: `INTEREST` for a profit, `FEE` for a loss |
 | An option no longer held | its result on its last trade: `INTEREST` for a profit, `FEE` for a loss |
 | Deposits, withdrawals, transfers, exchanges | nothing: they are part of the account's **cash balance** |
@@ -143,8 +144,9 @@ account that doesn't exist yet is made, in your
 - **Holdings the history doesn't explain.** Ghostfolio works out holdings from
   activities alone, so a gap in what the broker reports shows as a holding that isn't
   there: shares bought before the history the broker gives, a split the broker's trades
-  don't reflect (Ghostfolio has no split activity), or shares that arrived by a
-  corporate action. stonksnitch's own figures are right, as they come from what the
+  don't reflect (Ghostfolio has no split activity, and a split is only sent when the
+  broker gives the number of shares), or shares that arrived by a corporate action
+  the broker doesn't report. stonksnitch's own figures are right, as they come from what the
   broker holds. In Ghostfolio, add the missing activity by hand, such as the purchase,
   or a sale at price 0 for the shares a reverse split took away. **The sink never
   touches activities it didn't write**, so a hand-made correction stays.

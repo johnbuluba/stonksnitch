@@ -244,6 +244,23 @@ func planHistory(held map[string]bool, rows []store.SinkRow, combine bool) plan 
 			taxes = append(taxes, r)
 		case model.Fee, model.Interest:
 			p.own(r, ownFees, amount)
+		case model.CorpAction:
+			// Shares a corporate action moves: a split's old shares out and
+			// new ones in, shares handed out. At the broker's price, which
+			// carries the cost across, or at no cost. One without a
+			// quantity changes nothing here: the trades already add up.
+			qty, ok := num(r.Quantity)
+			if !ok || qty.IsZero() || r.Instrument == "" {
+				continue
+			}
+			typ := model.Buy
+			if qty.IsNegative() {
+				typ = model.Sell
+			}
+			price, _ := num(r.Price)
+			g := p.get(key(r), r, typ)
+			g.Quantity = g.Quantity.Add(qty.Abs())
+			g.money = g.money.Add(qty.Abs().Mul(price.Abs()))
 		default:
 			// In the cash balance, or no money moved.
 		}

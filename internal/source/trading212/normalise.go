@@ -322,9 +322,13 @@ func order(account string, item map[string]any, env source.Env, recs *model.Reco
 		// A split, a spin-off, a share dividend…: the quantity is kept as
 		// sent. Its net value is not: a split arrives as a sale of the old
 		// shares and a purchase of the new ones, each with a value, while
-		// no money moves.
+		// no money moves. The price is kept, as it carries the cost of the
+		// shares from the old to the new.
 		x.Type = model.CorpAction
 		if x.Quantity, err = optional(fill, "quantity", what); err != nil {
+			return err
+		}
+		if x.Price, err = optional(fill, "price", what); err != nil {
 			return err
 		}
 		recs.Transactions = append(recs.Transactions, x)

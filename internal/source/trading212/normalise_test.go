@@ -222,6 +222,9 @@ func TestOrders(t *testing.T) {
 	}
 	null(t, "split quantity", c.Quantity, "-10")
 	null(t, "split amount", c.Amount, "")
+	// The fill's price stays: a split carries the cost of the shares from
+	// the old to the new, which a portfolio tracker needs.
+	null(t, "split price", c.Price, "2")
 	if recs.Skipped["order without a fill"] != 2 {
 		t.Errorf("skipped %v", recs.Skipped)
 	}

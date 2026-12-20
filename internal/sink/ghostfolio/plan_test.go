@@ -293,3 +293,30 @@ func TestPlanKeepsTradesOneByOneWhenCombining(t *testing.T) {
 		t.Errorf("%+v", p.Activities)
 	}
 }
+
+func TestPlanSendsSharesACorporateActionMovesAsTrades(t *testing.T) {
+	// A 1-for-20 reverse split as Trading 212 sends it: the old shares out
+	// and the new ones in, each at the price that carries the cost across.
+	out := row("1", "2024-05-06T08:00:00Z", "CORP_ACTION", "STOCK", "NL1", "-200", "0.5", "USD", "")
+	in := row("2", "2024-05-06T08:00:00Z", "CORP_ACTION", "STOCK", "NL1", "10", "10", "USD", "")
+	// Shares handed out without a price arrive at no cost.
+	gift := row("3", "2025-02-03T09:00:00Z", "CORP_ACTION", "STOCK", "US1", "0.5", "", "USD", "")
+	// eToro's splits carry no quantity: the trades already add up.
+	bare := row("4", "2025-01-02T00:00:00Z", "CORP_ACTION", "STOCK", "US2", "", "", "USD", "1")
+	for _, combine := range []bool{false, true} {
+		p := planHistory(nil, []store.SinkRow{out, in, gift, bare}, combine)
+		got := byKey(p)
+		if len(p.Activities) != 3 {
+			t.Fatalf("combine %v: %+v", combine, p.Activities)
+		}
+		if s := got["a:1"]; s.Type != "SELL" || s.Quantity.String() != "200" || s.UnitPrice.String() != "0.5" || !s.Fee.IsZero() {
+			t.Errorf("old shares %+v", s)
+		}
+		if b := got["a:2"]; b.Type != "BUY" || b.Quantity.String() != "10" || b.UnitPrice.String() != "10" {
+			t.Errorf("new shares %+v", b)
+		}
+		if g := got["a:3"]; g.Type != "BUY" || g.Quantity.String() != "0.5" || !g.UnitPrice.IsZero() {
+			t.Errorf("handed out %+v", g)
+		}
+	}
+}
