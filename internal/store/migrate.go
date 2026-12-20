@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"io/fs"
 
 	"github.com/uptrace/bun/migrate"
 )
@@ -11,15 +12,21 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
+// migrationSource is where migrations are read from; tests swap it.
+var migrationSource fs.FS = migrationFiles
+
 // migrateLockKey is the advisory lock id for migrations ("stonks").
 const migrateLockKey = 0x73746f6e6b73
 
 func (s *Store) migrator() (*migrate.Migrator, error) {
 	ms := migrate.NewMigrations()
-	if err := ms.Discover(migrationFiles); err != nil {
+	if err := ms.Discover(migrationSource); err != nil {
 		return nil, err
 	}
-	return migrate.NewMigrator(s.db, ms), nil
+	// Recorded only once it has run: by default Bun marks a migration
+	// applied before running it, so one that failed would be skipped on
+	// the next start.
+	return migrate.NewMigrator(s.db, ms, migrate.WithMarkAppliedOnSuccess(true)), nil
 }
 
 // MigrateUp applies pending migrations and returns their names.
