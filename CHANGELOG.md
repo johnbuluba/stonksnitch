@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/johnbuluba/stonksnitch/compare/v0.19.0...v0.19.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **sinks:** Ghostfolio: send the shares a corporate action moves ([ad7050b](https://github.com/johnbuluba/stonksnitch/commit/ad7050bd832b5973833dfe9c50a7fb5272135044))
+
 ## [0.19.0](https://github.com/johnbuluba/stonksnitch/compare/v0.18.0...v0.19.0) (2026-12-20)
 
 
