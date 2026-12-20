@@ -1,0 +1,2 @@
+# Unit tests of the alert rules, run by CI
+files/alert-rules.test.yaml

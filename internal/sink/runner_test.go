@@ -191,3 +191,26 @@ func TestRunnerGivesAHistorySinkItsAccountsAndTheData(t *testing.T) {
 		t.Errorf("status %+v", st)
 	}
 }
+
+// A failed run is tried again soon, not an interval later: one brief
+// failure of a sink that runs every six hours must not stay for hours.
+func TestRunnerRetriesAFailureSoon(t *testing.T) {
+	d := &fakeData{values: []store.ConnectionValue{{Connection: "etoro", Day: "2026-01-02", ValueBase: sp("1.00")}}}
+	slow := budget()
+	slow.Interval = 6 * time.Hour
+	r := newRunner(t, d, slow)
+	fake.fail = errors.New("connection refused")
+	now := time.Now()
+	r.RunDue(ctx, now)
+	fake.fail = nil
+	r.RunDue(ctx, now.Add(29*time.Minute))
+	r.RunDue(ctx, now.Add(31*time.Minute))
+	if len(fake.pushes) != 2 || !r.Statuses()[0].OK {
+		t.Errorf("%d pushes, status %+v; want the failure retried after half an hour", len(fake.pushes), r.Statuses()[0])
+	}
+	// Once it works, it waits its interval again.
+	r.RunDue(ctx, now.Add(2*time.Hour))
+	if len(fake.pushes) != 2 {
+		t.Errorf("%d pushes: ran again before its interval", len(fake.pushes))
+	}
+}

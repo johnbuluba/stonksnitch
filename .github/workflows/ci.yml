@@ -91,10 +91,12 @@ jobs:
         working-directory: charts/stonksnitch
         run: |
           if helm template t . >/dev/null 2>&1; then echo "rendered without existingSecret"; exit 1; fi
-      - name: Alert rules are valid
+      - name: Alert rules are valid and fire when they should
         run: |
-          docker run --rm --entrypoint promtool -v "$PWD/charts/stonksnitch/files:/rules:ro" \
-            prom/prometheus:latest check rules /rules/alert-rules.yaml
+          docker run --rm --entrypoint promtool -v "$PWD/charts/stonksnitch/files:/rules:ro" -w /rules \
+            prom/prometheus:latest check rules alert-rules.yaml
+          docker run --rm --entrypoint promtool -v "$PWD/charts/stonksnitch/files:/rules:ro" -w /rules \
+            prom/prometheus:latest test rules alert-rules.test.yaml
 
   image:
     runs-on: ubuntu-latest

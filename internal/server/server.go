@@ -252,7 +252,11 @@ func (s *server) metricsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.Metrics != nil {
 			// A database that is down must not take the process metrics
-			// with it: keep the last state and say so in the log.
+			// with it: keep the last state, say so in the log, and in a
+			// gauge for the alerts.
+			pctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			s.Metrics.setDatabaseUp(s.Raw.Ping(pctx) == nil)
+			cancel()
 			if s.Data != nil {
 				s.Metrics.setData(r.Context(), s.Data)
 			}

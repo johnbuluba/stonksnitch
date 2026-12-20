@@ -51,6 +51,8 @@ type Metrics struct {
 	sinkRuns        *prometheus.CounterVec
 	sinkLastOK      *prometheus.GaugeVec
 	sinkLastSuccess *prometheus.GaugeVec
+	databaseUp      prometheus.Gauge
+	interval        *prometheus.GaugeVec
 	stateGauges     []*prometheus.GaugeVec
 }
 
@@ -74,6 +76,7 @@ func NewMetrics(reg prometheus.Registerer, version string) *Metrics {
 		rawDocuments: gauge("raw_documents", "Stored raw documents.", "connection"),
 		rawBytes:     gauge("raw_bytes", "Size of the stored raw documents.", "connection"),
 		keyExpiry:    gauge("connection_key_expiry_timestamp_seconds", "When the broker key expires, from the setting key_expires_on.", "connection"),
+		interval:     gauge("sync_interval_seconds", "How often the connection is synced, from its interval.", "connection"),
 		runsTotal:    counter("sync_runs_total", "Finished syncs; result is ok or the failure class.", "connection", "result"),
 		syncDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "stonksnitch_sync_duration_seconds", Help: "How long a sync took.",
@@ -99,8 +102,12 @@ func NewMetrics(reg prometheus.Registerer, version string) *Metrics {
 	m.unknownRows = gauge("unknown_rows", "Rows kept as OTHER because their type is not known.", "connection")
 	m.reconciliation = gauge("reconciliation_difference_ratio", "What was read (positions plus cash) minus the broker's own account total, as a fraction of that total; the largest of the connection's accounts.", "connection")
 	reg.MustRegister(m.normaliseErrors, m.unknownRows, m.reconciliation)
+	m.databaseUp = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "stonksnitch_database_up", Help: "1 when the database answered at the last scrape, 0 when not; the other gauges keep their last values then.",
+	})
+	reg.MustRegister(m.databaseUp)
 	m.stateGauges = []*prometheus.GaugeVec{m.configured, m.lastSuccess, m.lastRun, m.lastRunOK, m.failing,
-		m.consecutive, m.running, m.rawDocuments, m.rawBytes, m.keyExpiry}
+		m.consecutive, m.running, m.rawDocuments, m.rawBytes, m.keyExpiry, m.interval}
 	reg.MustRegister(m.buildInfo, m.runsTotal, m.syncDuration, m.rawNewTotal, m.brokerRequests,
 		m.brokerDuration, m.brokerRetries, m.schedulerTick, m.httpRequests, m.sinkUsable, m.sinkRuns, m.sinkLastOK, m.sinkLastSuccess)
 	for _, g := range m.stateGauges {
@@ -193,6 +200,9 @@ func (m *Metrics) setState(statuses []engine.Status, rawBytes map[string]int64) 
 		if st.KeyExpiresOn != nil {
 			m.keyExpiry.WithLabelValues(name).Set(float64(st.KeyExpiresOn.Unix()))
 		}
+		if st.Interval > 0 {
+			m.interval.WithLabelValues(name).Set(st.Interval.Seconds())
+		}
 	}
 }
 
@@ -247,3 +257,6 @@ func b2f(b bool) float64 {
 	}
 	return 0
 }
+
+// setDatabaseUp records whether the database answered.
+func (m *Metrics) setDatabaseUp(up bool) { m.databaseUp.Set(b2f(up)) }

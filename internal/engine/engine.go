@@ -67,6 +67,8 @@ type Status struct {
 	// KeyExpiresOn is the day the key expires at the broker, when the
 	// owner configured it.
 	KeyExpiresOn *time.Time
+	// Interval is how often the connection is synced.
+	Interval time.Duration
 }
 
 // Hooks are called by the engine; the metrics use them. Any may be nil.
@@ -566,7 +568,7 @@ func (e *Engine) Statuses(ctx context.Context) ([]Status, error) {
 		}
 		if c.problem == "" {
 			due := nextDue(st.LastRun, c.cfg.Interval, e.now(), fingerprint(c.cfg))
-			st.NextDue = &due
+			st.NextDue, st.Interval = &due, c.cfg.Interval
 		}
 		out = append(out, st)
 	}

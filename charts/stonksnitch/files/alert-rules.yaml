@@ -31,11 +31,16 @@ groups:
           description: 'See the status page for the reason: broker unavailable, unexpected answer, or a settings problem.'
 
       - alert: StonksnitchSyncStale
-        expr: time() - stonksnitch_sync_last_success_timestamp_seconds > 26 * 3600
+        # Twice the connection's interval, and never under 26 hours: a broker
+        # that reports a day late is not stale.
+        expr: >-
+          time() - stonksnitch_sync_last_success_timestamp_seconds
+          > on (connection) clamp_min(2 * stonksnitch_sync_interval_seconds, 26 * 3600)
         for: 30m
         labels: {severity: warning}
         annotations:
-          summary: 'No successful sync of {{ $labels.connection }} for over 26 hours'
+          summary: 'No successful sync of {{ $labels.connection }} for over twice its interval'
+          description: 'Syncs fail or do not run. The status page shows the last attempt and why it failed.'
 
       - alert: StonksnitchSinkFailing
         expr: stonksnitch_sink_last_run_ok == 0
@@ -43,7 +48,7 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: 'The sink {{ $labels.sink }} keeps failing'
-          description: 'The log line "sink failed" says which account and why: the tool unreachable, a wrong key, or an account that is missing, on budget or closed.'
+          description: 'A failed run is tried again every 30 minutes; this one has failed for three hours. The log line "sink failed" says which account and why: the tool unreachable, a wrong key, or an account that is missing, on budget or closed.'
 
       - alert: StonksnitchSinkUnusable
         expr: stonksnitch_sink_usable == 0
@@ -59,7 +64,15 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: 'The stonksnitch scheduler stopped looking for due connections'
-          description: 'Restart the service; if it happens again the log of the last sync shows where it hangs.'
+          description: 'Only a database call that never returns can stall it: check that the database answers (StonksnitchDatabaseDown), then restart the service.'
+
+      - alert: StonksnitchDatabaseDown
+        expr: stonksnitch_database_up == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'stonksnitch cannot reach its database'
+          description: 'Nothing is synced or served meanwhile, and the other stonksnitch metrics keep their last values. Check the database and the URL; the log says "not ready: the database does not answer".'
 
       - alert: StonksnitchDown
         expr: absent(stonksnitch_build_info)

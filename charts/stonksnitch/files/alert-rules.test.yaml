@@ -1,0 +1,51 @@
+# Unit tests for alert-rules.yaml: promtool test rules alert-rules.test.yaml
+rule_files:
+  - alert-rules.yaml
+evaluation_interval: 1m
+tests:
+  # A connection synced every 6 hours is stale after 26 hours, one synced
+  # every 24 hours only after 48.
+  - interval: 1m
+    input_series:
+      - series: 'stonksnitch_sync_last_success_timestamp_seconds{connection="six"}'
+        values: '0x3000'
+      - series: 'stonksnitch_sync_interval_seconds{connection="six"}'
+        values: '21600x3000'
+      - series: 'stonksnitch_sync_last_success_timestamp_seconds{connection="daily"}'
+        values: '0x3000'
+      - series: 'stonksnitch_sync_interval_seconds{connection="daily"}'
+        values: '86400x3000'
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: StonksnitchSyncStale
+        exp_alerts:
+          - exp_labels: {severity: warning, connection: six}
+            exp_annotations:
+              summary: 'No successful sync of six for over twice its interval'
+              description: 'Syncs fail or do not run. The status page shows the last attempt and why it failed.'
+      - eval_time: 49h
+        alertname: StonksnitchSyncStale
+        exp_alerts:
+          - exp_labels: {severity: warning, connection: six}
+            exp_annotations:
+              summary: 'No successful sync of six for over twice its interval'
+              description: 'Syncs fail or do not run. The status page shows the last attempt and why it failed.'
+          - exp_labels: {severity: warning, connection: daily}
+            exp_annotations:
+              summary: 'No successful sync of daily for over twice its interval'
+              description: 'Syncs fail or do not run. The status page shows the last attempt and why it failed.'
+  - interval: 1m
+    input_series:
+      - series: 'stonksnitch_database_up'
+        values: '1x5 0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StonksnitchDatabaseDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StonksnitchDatabaseDown
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: 'stonksnitch cannot reach its database'
+              description: 'Nothing is synced or served meanwhile, and the other stonksnitch metrics keep their last values. Check the database and the URL; the log says "not ready: the database does not answer".'

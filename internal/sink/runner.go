@@ -88,6 +88,18 @@ func (r *Runner) config(cfg config.Sink) Config {
 	return Config{Name: cfg.Name, Settings: cfg.Settings, Secrets: cfg.Secrets, BaseCurrency: r.base}
 }
 
+// failureRetry is how soon a failed run is tried again, when the sink's
+// interval is longer: a brief failure must not last a whole interval.
+const failureRetry = 30 * time.Minute
+
+// wait is how long after its last run a sink is due again.
+func (c *configured) wait() time.Duration {
+	if !c.st.OK && c.cfg.Interval > failureRetry {
+		return failureRetry
+	}
+	return c.cfg.Interval
+}
+
 // Start runs the due sinks every period until the context ends.
 func (r *Runner) Start(ctx context.Context, period time.Duration) {
 	if len(r.sinks) == 0 {
@@ -106,13 +118,13 @@ func (r *Runner) Start(ctx context.Context, period time.Duration) {
 }
 
 // RunDue runs every usable sink whose interval has passed since its last
-// run. Nothing runs while the figures are being rebuilt: they are
+// run, or half an hour after a failed one. Nothing runs while the figures are being rebuilt: they are
 // incomplete then, and a sink would write a value that is too low.
 func (r *Runner) RunDue(ctx context.Context, now time.Time) {
 	var due []*configured
 	r.mu.Lock()
 	for _, c := range r.sinks {
-		if c.st.Problem == "" && (c.st.LastRun.IsZero() || !now.Before(c.st.LastRun.Add(c.cfg.Interval))) {
+		if c.st.Problem == "" && (c.st.LastRun.IsZero() || !now.Before(c.st.LastRun.Add(c.wait()))) {
 			due = append(due, c)
 		}
 	}

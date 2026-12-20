@@ -1242,3 +1242,24 @@ func TestTransactionsSayThereAreMore(t *testing.T) {
 		}
 	}
 }
+
+// The alerts need to know when the database is away (the gauges keep their
+// last values then) and how often each connection syncs.
+func TestMetricsSayWhetherTheDatabaseAnswersAndTheIntervals(t *testing.T) {
+	st := okStatus("x")
+	st.Interval = 6 * time.Hour
+	f := newFixture(t, readToken, adminToken, st)
+	body := metricsBody(f)
+	for _, want := range []string{
+		`stonksnitch_database_up 1`,
+		`stonksnitch_sync_interval_seconds{connection="x"} 21600`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
+	f.raw.pingErr = errors.New("connection refused")
+	if body := metricsBody(f); !strings.Contains(body, `stonksnitch_database_up 0`) {
+		t.Error("metrics do not say the database is away")
+	}
+}

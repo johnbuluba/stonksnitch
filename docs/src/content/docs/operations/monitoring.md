@@ -26,19 +26,20 @@ stonksnitch warns 14 days ahead, in all three places.
 
 ## Alerts
 
-Ten alerts come with the project:
+Eleven alerts come with the project:
 
 | Alert | Fires when |
 |---|---|
 | `StonksnitchKeyProblem` | a broker refuses the key of a connection |
 | `StonksnitchKeyExpiring` | a key's `key_expires_on` is less than 14 days away |
 | `StonksnitchSyncFailing` | a connection failed three syncs in a row (for another reason than its key) |
-| `StonksnitchSyncStale` | a connection has had no successful sync for over 26 hours |
+| `StonksnitchSyncStale` | a connection has had no successful sync for over twice its interval, and at least 26 hours |
 | `StonksnitchSchedulerStuck` | the scheduler has not looked for due connections for five minutes |
+| `StonksnitchDatabaseDown` | the service cannot reach its database (its other metrics keep their last values meanwhile) |
 | `StonksnitchDown` | the service is not being scraped |
 | `StonksnitchCannotReadAnswers` | stored answers of a connection cannot be read |
 | `StonksnitchReconciliation` | positions and cash are more than 1% off the broker's own total |
-| `StonksnitchSinkFailing` | a [sink](/stonksnitch/sinks/)'s runs have failed for three hours |
+| `StonksnitchSinkFailing` | a [sink](/stonksnitch/sinks/)'s runs have failed for three hours (a failed run is tried again every 30 minutes) |
 | `StonksnitchSinkUnusable` | a sink's configuration is incomplete or wrong |
 
 - **With the Helm chart** and the Prometheus Operator, set `serviceMonitor.enabled`
@@ -63,6 +64,8 @@ failure classes, **never account data, and no amount of money is ever a metric**
 | `sync_running{connection}` | 1 while a sync is in progress |
 | `raw_documents{connection}`, `raw_bytes{connection}`, `raw_documents_new_total{connection}` | what is stored |
 | `connection_key_expiry_timestamp_seconds{connection}` | from `key_expires_on` |
+| `sync_interval_seconds{connection}` | the connection's `interval` |
+| `database_up` | 1 when the database answered at the last scrape |
 | `broker_requests_total{kind,method,status}`, `broker_request_duration_seconds{kind}`, `broker_retries_total{kind,reason}` | every request sent to a broker |
 | `normalise_errors{connection}` | stored answers that could not be read |
 | `unknown_rows{connection}` | rows kept as `OTHER` |
