@@ -464,3 +464,36 @@ func (s *Store) BaseCurrencyHasRates(ctx context.Context) (bool, error) {
 	}
 	return known, nil
 }
+
+// UnwrittenDays returns, for an answer received on several days, the last
+// time it was received on each earlier day for which it was the latest
+// answer of its kind and has written no snapshot yet. A sync writes each
+// day as it comes; after the derived data is emptied, a rebuild reads the
+// answer once and needs these to write the other days again.
+func (s *Store) UnwrittenDays(ctx context.Context, rawID int64) ([]time.Time, error) {
+	var rows []struct {
+		Last time.Time `bun:"last"`
+	}
+	err := s.db.NewRaw(`
+		WITH doc AS (SELECT id, connection, endpoint, account_id FROM raw_documents WHERE id = ?),
+		days AS (
+			SELECT (s.seen_at AT TIME ZONE 'UTC')::date AS day, max(s.seen_at) AS last
+			FROM raw_sightings s JOIN doc ON s.raw_id = doc.id GROUP BY 1)
+		SELECT days.last FROM days, doc
+		WHERE days.day < (SELECT max(day) FROM days)
+		AND NOT EXISTS (
+			SELECT 1 FROM raw_sightings s2 JOIN raw_documents r2 ON r2.id = s2.raw_id
+			WHERE r2.connection = doc.connection AND r2.endpoint = doc.endpoint
+				AND r2.account_id IS NOT DISTINCT FROM doc.account_id AND r2.id <> doc.id
+				AND (s2.seen_at AT TIME ZONE 'UTC')::date = days.day AND s2.seen_at > days.last)
+		AND NOT EXISTS (SELECT 1 FROM snapshot_days sd WHERE sd.raw_id = doc.id AND sd.day = days.day)
+		ORDER BY days.last`, rawID).Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: unwritten days: %w", err)
+	}
+	out := make([]time.Time, len(rows))
+	for i, r := range rows {
+		out[i] = r.Last.UTC()
+	}
+	return out, nil
+}

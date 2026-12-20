@@ -49,6 +49,13 @@ func (fakeSource) Normalise(doc source.Stored, env source.Env) (model.Records, e
 			},
 			Transactions: []model.Transaction{{Account: "a", ExternalID: "x", Instrument: model.InstrumentRef{Key: "7", Ticker: "ACME", Market: "US"}}},
 		}, nil
+	case string(doc.Content) == "dated":
+		d := model.Day(doc.FetchedAt)
+		return model.Records{
+			Snapshots:    []model.AccountDate{{Account: "a", Date: d}},
+			Positions:    []model.Position{{Account: "a", Date: d, Key: "1"}},
+			Transactions: []model.Transaction{{Account: "a", ExternalID: "t"}},
+		}, nil
 	case string(doc.Content) == "empty":
 		return model.Records{
 			Snapshots: []model.AccountDate{{Account: "a", Date: day}, {Account: "b", Date: day}},
@@ -72,10 +79,11 @@ type fakeDB struct {
 	had     bool
 	ins     map[string]model.Instrument
 	// applyErr fails ApplyRecords; down makes Ping fail too.
-	applyErr error
-	down     bool
-	locked   bool
-	flags    []bool // every SetRebuilding call
+	applyErr  error
+	down      bool
+	locked    bool
+	flags     []bool // every SetRebuilding call
+	unwritten map[int64][]time.Time
 }
 
 func newDB(docs ...store.RawDocument) *fakeDB {
@@ -109,6 +117,9 @@ func (d *fakeDB) LockConnection(context.Context, string) (func(), bool, error) {
 		return nil, false, nil
 	}
 	return func() {}, true, nil
+}
+func (d *fakeDB) UnwrittenDays(_ context.Context, id int64) ([]time.Time, error) {
+	return d.unwritten[id], nil
 }
 func (d *fakeDB) Ping(context.Context) error {
 	if d.down {
@@ -278,6 +289,53 @@ func TestRebuildTellsReadersWhileItRuns(t *testing.T) {
 	}
 	if len(db.flags) < 2 || !db.flags[0] || db.flags[len(db.flags)-1] {
 		t.Errorf("flag calls %v, want on first and off last", db.flags)
+	}
+}
+
+// A rebuild the database interrupts leaves the derived data half made:
+// readers and sinks must still be told so.
+func TestARebuildStoppedByTheDatabaseKeepsTheFlag(t *testing.T) {
+	db := newDB(raw("e", "one"))
+	db.applyErr, db.down = errors.New("connection refused"), true
+	if _, err := runner(db).Rebuild(ctx); err == nil {
+		t.Fatal("rebuild succeeded with the database away")
+	}
+	if len(db.flags) == 0 || !db.flags[len(db.flags)-1] {
+		t.Errorf("flag calls %v, want it left on", db.flags)
+	}
+	// The next run that finishes clears it.
+	db.applyErr, db.down = nil, false
+	if _, err := runner(db).Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if db.flags[len(db.flags)-1] {
+		t.Errorf("flag calls %v, want it off after a finished run", db.flags)
+	}
+}
+
+// An unchanged answer received on several days is read once by a rebuild;
+// it must still write a snapshot for each of those days, as the syncs did.
+func TestARebuildWritesEveryDayAnAnswerWasReceived(t *testing.T) {
+	doc := raw("e", "dated")
+	doc.LastSeenAt = time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
+	db := newDB(doc)
+	db.unwritten = map[int64][]time.Time{1: {
+		time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC),
+	}}
+	if _, err := runner(db).Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var days []string
+	transactions := 0
+	for _, recs := range db.applied {
+		for _, s := range recs.Snapshots {
+			days = append(days, s.Date.Format(time.DateOnly))
+		}
+		transactions += len(recs.Transactions)
+	}
+	if strings.Join(days, " ") != "2026-12-01 2026-12-02 2026-12-03" || transactions != 1 {
+		t.Errorf("snapshot days %v, transactions %d; want all three days and the transactions once", days, transactions)
 	}
 }
 

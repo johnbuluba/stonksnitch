@@ -368,3 +368,41 @@ func TestAddRawWithoutARun(t *testing.T) {
 		t.Errorf("stored document %+v, %v", got, err)
 	}
 }
+
+// The days an unchanged answer was the latest of its kind and has not
+// written a snapshot for: what a rebuild must replay it for.
+func TestUnwrittenDaysOfAnAnswerSeenOnSeveralDays(t *testing.T) {
+	s := testStore(t)
+	id := rawDoc(t, s, "c", "same")
+	other := rawDoc(t, s, "c", "other")
+	at := func(d, h int) time.Time { return time.Date(2026, 12, d, h, 0, 0, 0, time.UTC) }
+	sight := func(raw int64, seen time.Time) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO raw_sightings (raw_id, run_id, seen_at) VALUES (?, ?, ?)`,
+			raw, startRun(t, s, "c"), seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Remove the sightings rawDoc made today, then set the history:
+	// "same" on the 1st (twice), the 2nd and the 3rd; on the 2nd "other"
+	// came later and speaks for that day.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM raw_sightings`); err != nil {
+		t.Fatal(err)
+	}
+	sight(id, at(1, 8))
+	sight(id, at(1, 20))
+	sight(id, at(2, 8))
+	sight(other, at(2, 12))
+	sight(id, at(3, 8))
+	// The 3rd already has its snapshot from this answer.
+	if err := s.ApplyRecords(ctx, "c", id, 1, model.Records{Snapshots: []model.AccountDate{{Account: "a", Date: date(2026, 12, 3)}}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.UnwrittenDays(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[0].Equal(at(1, 20)) {
+		t.Errorf("unwritten days %v, want only the last sighting of the 1st", got)
+	}
+}

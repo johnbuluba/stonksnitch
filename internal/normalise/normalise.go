@@ -23,7 +23,7 @@ import (
 // Version is the version of the mappings. Raising it makes every stored
 // document be read again, which is how a corrected mapping reaches data
 // that was already stored.
-const Version = 8
+const Version = 9
 
 // emptyGraceDays is how long an account that reports nothing is still
 // shown as it last was. An empty answer is what a broker sends when its
@@ -56,6 +56,7 @@ type DB interface {
 	SetMeta(ctx context.Context, key, value string) error
 	ResetDerived(ctx context.Context) error
 	SetRebuilding(ctx context.Context, on bool) error
+	UnwrittenDays(ctx context.Context, rawID int64) ([]time.Time, error)
 }
 
 // Pin says that what a connection calls by a ticker (in a market, when
@@ -155,14 +156,6 @@ func (r *Runner) run(ctx context.Context, reset bool) (Result, error) {
 	if err := r.ensureVersion(ctx); err != nil {
 		return Result{}, err
 	}
-	// Whatever happens below, readers are told when the data is whole
-	// again; if the run stops early the flag stays and the next run
-	// clears it.
-	defer func() {
-		if ctx.Err() == nil {
-			_ = r.db.SetRebuilding(context.WithoutCancel(ctx), false)
-		}
-	}()
 	var res Result
 	instruments := map[string]map[string]model.Instrument{}
 	for {
@@ -198,6 +191,12 @@ func (r *Runner) run(ctx context.Context, reset bool) (Result, error) {
 				return res, merr
 			}
 		}
+	}
+	// Every document has been read: the data is whole again. A run that
+	// stopped early (cancelled, or the database went away) leaves the
+	// flag on and the next run that finishes clears it.
+	if err := r.db.SetRebuilding(ctx, false); err != nil {
+		return res, err
 	}
 	if res.Documents > 0 {
 		r.log.Info("normalised", "documents", res.Documents, "failed", res.Failed)
@@ -275,12 +274,50 @@ func (r *Runner) one(ctx context.Context, ref store.RawRef, cache map[string]map
 	if seen.IsZero() {
 		seen = doc.FetchedAt
 	}
-	recs, err := normalise(normaliser, source.Stored{
-		ID: doc.ID, Connection: doc.Connection, Endpoint: doc.Endpoint, Content: doc.Content, Meta: doc.Meta, FetchedAt: seen,
-	}, env)
+	stored := func(at time.Time) source.Stored {
+		return source.Stored{
+			ID: doc.ID, Connection: doc.Connection, Endpoint: doc.Endpoint, Content: doc.Content, Meta: doc.Meta, FetchedAt: at,
+		}
+	}
+	recs, err := normalise(normaliser, stored(seen), env)
 	if err != nil {
 		return permanent{err}
 	}
+	// It also spoke for the earlier days it was received on. A sync wrote
+	// those as they came; after the derived data was emptied they are
+	// written again here, holdings only: the rest reads the same each day
+	// and is written once below.
+	if len(recs.Snapshots) > 0 {
+		earlier, err := r.db.UnwrittenDays(ctx, ref.ID)
+		if err != nil {
+			return err
+		}
+		for _, at := range earlier {
+			old, err := normalise(normaliser, stored(at), env)
+			if err != nil {
+				return permanent{err}
+			}
+			old = model.Records{Snapshots: old.Snapshots, Positions: old.Positions, Cash: old.Cash, Totals: old.Totals, Empty: old.Empty}
+			if err := r.apply(ctx, ref, old); err != nil {
+				return err
+			}
+		}
+	}
+	if err := r.apply(ctx, ref, recs); err != nil {
+		return err
+	}
+	for _, i := range recs.Instruments {
+		known[i.ExternalID] = i
+	}
+	if len(recs.Skipped) > 0 || recs.Unknown > 0 {
+		r.log.Info("rows left out or not understood", "raw_id", ref.ID, "connection", ref.Connection, "endpoint", ref.Endpoint,
+			"skipped", fmt.Sprint(recs.Skipped), "unknown", recs.Unknown)
+	}
+	return nil
+}
+
+// apply writes what one reading of a document yielded.
+func (r *Runner) apply(ctx context.Context, ref store.RawRef, recs model.Records) error {
 	// An empty portfolio is also what a broker answers when its backend
 	// is down. For an account that held something in the last days it is
 	// not believed yet: that account keeps its last snapshot, the rest of
@@ -311,17 +348,7 @@ func (r *Runner) one(ctx context.Context, ref store.RawRef, cache map[string]map
 	for i := range recs.Transactions {
 		r.pin(ref.Connection, &recs.Transactions[i].Instrument)
 	}
-	if err := r.db.ApplyRecords(ctx, ref.Connection, ref.ID, Version, recs); err != nil {
-		return err
-	}
-	for _, i := range recs.Instruments {
-		known[i.ExternalID] = i
-	}
-	if len(recs.Skipped) > 0 || recs.Unknown > 0 {
-		r.log.Info("rows left out or not understood", "raw_id", ref.ID, "connection", ref.Connection, "endpoint", ref.Endpoint,
-			"skipped", fmt.Sprint(recs.Skipped), "unknown", recs.Unknown)
-	}
-	return nil
+	return r.db.ApplyRecords(ctx, ref.Connection, ref.ID, Version, recs)
 }
 
 func without(list []model.AccountDate, drop model.AccountDate) []model.AccountDate {
