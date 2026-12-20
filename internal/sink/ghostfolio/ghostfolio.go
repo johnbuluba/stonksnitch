@@ -256,8 +256,12 @@ func (c *client) account(ctx context.Context, accounts []account, to, currency s
 // are read: the comment carries the hash of everything else, and the list
 // shapes other fields (tags, the instrument) differently from the import.
 type listed struct {
-	ID      string `json:"id"`
-	Comment string `json:"comment"`
+	ID           string `json:"id"`
+	Comment      string `json:"comment"`
+	AssetProfile struct {
+		DataSource string `json:"dataSource"`
+		Symbol     string `json:"symbol"`
+	} `json:"assetProfile"`
 }
 
 // activities lists an account's activities, oldest first.
@@ -321,17 +325,18 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 		return res, err
 	}
 	p := planHistory(heldOf(h), h.Rows)
-	symbols, err := c.symbols(ctx, p.Activities)
-	if err != nil {
-		return res, err
-	}
-	want, profiles := build(a.Connection, acct.ID, cfg.BaseCurrency, p.Activities, symbols, h.Prices)
-
 	have, err := c.activities(ctx, acct.ID)
 	if err != nil {
 		return res, err
 	}
 	mine := prefix + a.Connection + ":"
+	symbols, err := c.symbols(ctx, p.Activities)
+	if err != nil {
+		return res, err
+	}
+	keepListings(symbols, p.Activities, have, mine)
+	want, profiles := build(a.Connection, acct.ID, cfg.BaseCurrency, p.Activities, symbols, h.Prices)
+
 	wanted := make(map[string]bool, len(want))
 	for _, w := range want {
 		wanted[w.Comment] = true
@@ -398,6 +403,37 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 
 // symbol is where Ghostfolio prices an instrument.
 type symbol struct{ DataSource, Symbol string }
+
+// keepListings keeps the Yahoo listing an instrument's activities already
+// have when its lookup found none this time: Ghostfolio's search asks
+// Yahoo, which now and then answers with nothing, and switching to one of
+// the sink's own instruments would rewrite all of the instrument's
+// activities, only to switch back on the next run. A lookup that finds a
+// different listing still replaces it.
+func keepListings(symbols map[string]symbol, plan []planned, have []listed, mine string) {
+	used := map[string]symbol{}
+	for _, x := range have {
+		key, ok := strings.CutPrefix(x.Comment, mine)
+		if !ok || x.AssetProfile.DataSource != "YAHOO" {
+			continue
+		}
+		if i := strings.LastIndexByte(key, '#'); i >= 0 {
+			key = key[:i]
+		}
+		used[key] = symbol{DataSource: x.AssetProfile.DataSource, Symbol: x.AssetProfile.Symbol}
+	}
+	for _, a := range plan {
+		if a.Instrument == "" || a.ISIN == "" {
+			continue
+		}
+		if _, found := symbols[a.Instrument]; found {
+			continue
+		}
+		if s, ok := used[a.Key]; ok {
+			symbols[a.Instrument] = s
+		}
+	}
+}
 
 // symbols finds a Ghostfolio symbol for every instrument with an ISIN.
 // One without, or that Ghostfolio does not know, gets one of the sink's

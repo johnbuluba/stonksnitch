@@ -32,8 +32,12 @@ in dollars on a London listing is sent in dollars, which Ghostfolio turns into p
 Each instrument is looked up in Ghostfolio by its ISIN, which finds its Yahoo listing.
 Of several listings, the one in the instrument's own currency wins, then the home
 listing over a foreign exchange. An instrument without an ISIN, or one that Ghostfolio
-doesn't know, becomes a manual instrument of the sink's making. It is priced as the
-broker valued it on the days stonksnitch saw it held.
+doesn't know, becomes a manual instrument of the sink's making, named after its trades
+or its ticker. It is priced as the broker valued it on the days stonksnitch saw it held.
+
+Ghostfolio's search asks Yahoo, which now and then answers with nothing. An instrument
+then keeps the listing its activities already have, instead of switching to a manual
+one until the next run.
 
 The connection's fees and interest go on a manual instrument called
 `<connection>: fees and interest`, and the results of its CFDs and options on

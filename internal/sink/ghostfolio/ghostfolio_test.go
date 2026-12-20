@@ -127,6 +127,7 @@ func (f *fakeGhostfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				tags = append(tags, map[string]string{"id": id, "name": "tag " + id, "userId": "u"})
 			}
 			m["tags"] = tags
+			m["assetProfile"] = map[string]any{"dataSource": a.DataSource, "symbol": a.Symbol, "isin": nil}
 			listed = append(listed, m)
 		}
 		reply(map[string]any{"activities": listed, "count": len(of)})
@@ -276,6 +277,26 @@ func TestAReadThatKeepsFailingGivesUp(t *testing.T) {
 	_, err := Ghostfolio{}.PushHistory(ctx, cfg, history(), accounts)
 	if err == nil || !strings.Contains(err.Error(), "answered 500") || f.reads != retries+1 {
 		t.Fatalf("%v after %d reads", err, f.reads)
+	}
+}
+
+func TestAnEmptyLookupKeepsTheListingAlreadyUsed(t *testing.T) {
+	f, cfg := setup(t)
+	d := history()
+	if _, err := (Ghostfolio{}).PushHistory(ctx, cfg, d, accounts); err != nil {
+		t.Fatal(err)
+	}
+	// Ghostfolio's search, which asks Yahoo, comes back empty this time.
+	lookups = newCache(lookups.ttl)
+	f.lookups["US1"] = nil
+	res, err := Ghostfolio{}.PushHistory(ctx, cfg, d, accounts)
+	if err != nil || res.Written != 0 || res.Unchanged != 3 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, a := range f.activities {
+		if a.Type == "BUY" && a.Currency == "USD" && (a.DataSource != "YAHOO" || a.Symbol != "ABC") {
+			t.Errorf("buy moved to %s:%s", a.DataSource, a.Symbol)
+		}
 	}
 }
 
