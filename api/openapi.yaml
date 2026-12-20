@@ -276,6 +276,20 @@ paths:
               schema: {type: array, items: {$ref: '#/components/schemas/Connection'}}
         "401": {$ref: '#/components/responses/Unauthorized'}
         "500": {$ref: '#/components/responses/Internal'}
+  /api/v1/sinks:
+    get:
+      operationId: getSinks
+      tags: [service]
+      summary: Every sink - state, last run, what it wrote, what it left out
+      security: [{readToken: []}, {adminToken: []}]
+      responses:
+        "200":
+          description: The sinks, in configuration order.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Sink'}}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "500": {$ref: '#/components/responses/Internal'}
   /api/v1/health:
     get:
       operationId: getHealth
@@ -624,12 +638,28 @@ components:
         next_due: {type: string, nullable: true, description: "RFC 3339"}
         raw_documents: {type: integer}
         key_expires_on: {type: string, nullable: true, description: "YYYY-MM-DD"}
+    Sink:
+      description: "One sink, a tool stonksnitch pushes figures to, and how its runs are going. Runs live in memory: after a restart a sink has not run yet."
+      type: object
+      required: [name, kind, state, last_run, last_success, written, unchanged]
+      properties:
+        name: {type: string}
+        kind: {type: string}
+        state: {type: string, description: "ok, failed, not configured, or waiting for the first run"}
+        problem: {type: string, description: "why it cannot be used"}
+        error: {type: string, description: "why the last run failed"}
+        note: {type: string, description: "the connections the last run left out, and why"}
+        last_run: {type: string, nullable: true, description: "RFC 3339"}
+        last_success: {type: string, nullable: true, description: "RFC 3339"}
+        written: {type: integer, description: "what the last run wrote"}
+        unchanged: {type: integer, description: "what the last run found already right"}
     HealthProblem:
       description: "Something that needs the owner."
       type: object
       required: [connection, class, message]
       properties:
-        connection: {type: string, description: "empty for a problem of the service itself"}
+        connection: {type: string, description: "empty for a problem of the service itself or of a sink"}
+        sink: {type: string, description: "the sink, for a problem of a sink"}
         class: {type: string}
         message: {type: string}
     Health:

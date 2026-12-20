@@ -25,6 +25,7 @@ import (
 
 	"github.com/johnbuluba/stonksnitch/internal/engine"
 	"github.com/johnbuluba/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/sink"
 	"github.com/johnbuluba/stonksnitch/internal/store"
 )
 
@@ -207,7 +208,13 @@ func (d *fakeData) NormaliseStats(context.Context) (map[string]store.NormaliseSt
 	return d.stats, nil
 }
 
+// fakeSinks reports the sinks' statuses.
+type fakeSinks struct{ list []sink.Status }
+
+func (f *fakeSinks) Statuses() []sink.Status { return f.list }
+
 type fixture struct {
+	sinks   *fakeSinks
 	data    *fakeData
 	eng     *fakeEngine
 	raw     *fakeRaw
@@ -224,17 +231,18 @@ func timep(t time.Time) *time.Time { return &t }
 func newFixture(t *testing.T, read, admin string, statuses ...engine.Status) *fixture {
 	t.Helper()
 	f := &fixture{
-		eng: &fakeEngine{statuses: statuses, synced: make(chan string, 8)},
-		raw: &fakeRaw{},
-		log: &bytes.Buffer{},
-		now: time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC),
+		eng:   &fakeEngine{statuses: statuses, synced: make(chan string, 8)},
+		raw:   &fakeRaw{},
+		sinks: &fakeSinks{},
+		log:   &bytes.Buffer{},
+		now:   time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC),
 	}
 	reg := prometheus.NewRegistry()
 	f.metrics = NewMetrics(reg, "test")
 	logger := slog.New(slog.NewTextHandler(f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	f.data = &fakeData{}
 	f.handler = New(Deps{
-		Engine: f.eng, Raw: f.raw, Data: f.data, ReadToken: read, AdminToken: admin, Version: "test",
+		Engine: f.eng, Raw: f.raw, Data: f.data, Sinks: f.sinks, ReadToken: read, AdminToken: admin, Version: "test",
 		Registry: reg, Metrics: f.metrics, Log: logger,
 		Background: logging.Into(context.Background(), logger),
 		Now:        func() time.Time { return f.now },
@@ -1261,5 +1269,71 @@ func TestMetricsSayWhetherTheDatabaseAnswersAndTheIntervals(t *testing.T) {
 	f.raw.pingErr = errors.New("connection refused")
 	if body := metricsBody(f); !strings.Contains(body, `stonksnitch_database_up 0`) {
 		t.Error("metrics do not say the database is away")
+	}
+}
+
+func sinkStatuses(now time.Time) []sink.Status {
+	return []sink.Status{
+		{Name: "budget", Kind: "actual", LastRun: now.Add(-time.Hour), LastSuccess: now.Add(-time.Hour), OK: true, Written: 2,
+			Note: "Left out: ibkr has no value yet."},
+		{Name: "folio", Kind: "ghostfolio", LastRun: now.Add(-time.Minute), LastSuccess: now.Add(-7 * time.Hour), Error: "connection refused"},
+		{Name: "broken", Kind: "ghostfolio", Problem: "the secret GHOSTFOLIO_TOKEN is not set"},
+		{Name: "fresh", Kind: "actual"},
+	}
+}
+
+// Sinks were only visible in metrics and logs: the API lists them and the
+// health answer names those that need the owner.
+func TestSinksAreListedAndTheirProblemsInHealth(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("x"))
+	f.sinks.list = sinkStatuses(f.now)
+	rec := f.do("GET", "/api/v1/sinks", readToken)
+	var sinks []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &sinks); err != nil || rec.Code != 200 || len(sinks) != 4 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	states := []string{}
+	for _, s := range sinks {
+		states = append(states, s["state"].(string))
+	}
+	if strings.Join(states, ",") != "ok,failed,not configured,waiting for the first run" ||
+		sinks[1]["error"] != "connection refused" || sinks[0]["note"] != "Left out: ibkr has no value yet." ||
+		sinks[0]["written"] != float64(2) || sinks[3]["last_run"] != nil {
+		t.Errorf("sinks %v", sinks)
+	}
+	if rec := f.do("GET", "/api/v1/sinks", ""); rec.Code != 401 {
+		t.Errorf("without a token: %d", rec.Code)
+	}
+
+	rec = f.do("GET", "/api/v1/health", readToken)
+	var health struct {
+		Status   string `json:"status"`
+		Problems []struct {
+			Sink, Class, Message string
+		} `json:"problems"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	if health.Status != "degraded" || len(health.Problems) != 2 ||
+		health.Problems[0].Sink != "folio" || health.Problems[0].Class != "sink_failing" || health.Problems[0].Message != "connection refused" ||
+		health.Problems[1].Sink != "broken" || health.Problems[1].Class != "not_configured" {
+		t.Errorf("health %+v", health)
+	}
+}
+
+// The status page shows the sinks too; like a broker's message, a sink's
+// error is for a logged-in browser only.
+func TestStatusPageShowsTheSinks(t *testing.T) {
+	f := newFixture(t, readToken, adminToken, okStatus("x"))
+	f.sinks.list = sinkStatuses(f.now)
+	body := f.do("GET", "/", "").Body.String()
+	for _, want := range []string{"Sinks", "budget", "folio", "failed", "the secret GHOSTFOLIO_TOKEN is not set", "waiting for the first run"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "connection refused") {
+		t.Error("a sink's error is shown without logging in")
 	}
 }

@@ -66,6 +66,21 @@
 {{else}}
 <p class="empty">No connections are configured yet. Add one to the configuration file and restart.</p>
 {{end}}
+{{if .Sinks}}
+<h2>Sinks</h2>
+<table>
+<thead><tr><th>Sink</th><th>State</th><th>Last successful run</th></tr></thead>
+<tbody>
+{{range .Sinks}}
+<tr>
+  <td><div class="name">{{.Name}}</div><div class="sub">{{.Kind}}</div></td>
+  <td><div class="state {{.Tone}}">{{.State}}</div>{{if .Detail}}<div class="detail">{{.Detail}}</div>{{end}}</td>
+  <td class="when">{{.LastSuccess}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
 {{if .Overview}}
 <h2>Accounts</h2>
 {{if .Overview.Rebuilding}}<p class="warn">The figures are being rebuilt from the stored broker answers and are incomplete for a moment.</p>{{end}}

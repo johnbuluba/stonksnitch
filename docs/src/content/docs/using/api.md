@@ -36,7 +36,8 @@ Without tokens configured, the API refuses every request.
 | `GET /api/v1/movers` | read | how each holding moved over `?days=1`, `7` or `30` |
 | `GET /api/v1/transactions` | read | movements, newest first; filter with `connection`, `from`, `to`, `limit` |
 | `GET /api/v1/connections` | read | every connection: state, last and next sync, failures, key expiry |
-| `GET /api/v1/health` | read | `ok` or `degraded`, with the list of what needs you |
+| `GET /api/v1/sinks` | read | every [sink](/stonksnitch/sinks/): state, last run and last success, what it wrote and left out |
+| `GET /api/v1/health` | read | `ok` or `degraded`, with the list of what needs you: connections, and sinks that fail or cannot run (with `sink` set) |
 | `POST /api/v1/sync` | admin | start a sync now, of all connections or `?connection=NAME` |
 | `POST /api/v1/connections/{name}/statements` | admin | upload a file downloaded from the broker ([eToro's statement](/stonksnitch/brokers/etoro/#the-account-statement)) |
 | `GET /api/v1/raw`, `GET /api/v1/raw/{id}` | admin | the stored broker answers, exactly as sent |

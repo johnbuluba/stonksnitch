@@ -21,6 +21,12 @@ Anyone who can reach the page sees the **state of each connection**:
 together with the time of the last successful and the next sync, the number of stored
 broker answers and the key's expiry date, if you set one. No account data is shown.
 
+Below them come the [sinks](/stonksnitch/sinks/), when you configured any: each one's
+state (ok, failed, not configured, or waiting for the first run) and its last
+successful run. Why a run failed is shown after logging in, as the tool's message may
+name an account. A sink's runs are kept in memory, so after a restart every sink is
+waiting for its first run, which comes within a minute.
+
 ## After logging in
 
 Log in on the page with the **read token** (`api.read_token`). The browser keeps a

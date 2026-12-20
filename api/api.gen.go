@@ -162,9 +162,12 @@ type HealthStatus string
 type HealthProblem struct {
 	Class string `json:"class"`
 
-	// Connection empty for a problem of the service itself
+	// Connection empty for a problem of the service itself or of a sink
 	Connection string `json:"connection"`
 	Message    string `json:"message"`
+
+	// Sink the sink, for a problem of a sink
+	Sink *string `json:"sink,omitempty"`
 }
 
 // HoldingRow One instrument over all brokers.
@@ -354,6 +357,35 @@ type ReturnRow struct {
 
 	// WithdrawnBase money taken out, in the base currency
 	WithdrawnBase *string `json:"withdrawn_base"`
+}
+
+// Sink One sink, a tool stonksnitch pushes figures to, and how its runs are going. Runs live in memory: after a restart a sink has not run yet.
+type Sink struct {
+	// Error why the last run failed
+	Error *string `json:"error,omitempty"`
+	Kind  string  `json:"kind"`
+
+	// LastRun RFC 3339
+	LastRun *string `json:"last_run"`
+
+	// LastSuccess RFC 3339
+	LastSuccess *string `json:"last_success"`
+	Name        string  `json:"name"`
+
+	// Note the connections the last run left out, and why
+	Note *string `json:"note,omitempty"`
+
+	// Problem why it cannot be used
+	Problem *string `json:"problem,omitempty"`
+
+	// State ok, failed, not configured, or waiting for the first run
+	State string `json:"state"`
+
+	// Unchanged what the last run found already right
+	Unchanged int `json:"unchanged"`
+
+	// Written what the last run wrote
+	Written int `json:"written"`
 }
 
 // Stored defines model for Stored.
@@ -696,6 +728,9 @@ type ServerInterface interface {
 	// GetReturns What each account and the whole portfolio earned since the first deposit
 	// (GET /api/v1/returns)
 	GetReturns(w http.ResponseWriter, r *http.Request, params GetReturnsParams)
+	// GetSinks Every sink - state, last run, what it wrote, what it left out
+	// (GET /api/v1/sinks)
+	GetSinks(w http.ResponseWriter, r *http.Request)
 	// StartSync Start a sync now - of one connection, or of every usable one
 	// (POST /api/v1/sync)
 	StartSync(w http.ResponseWriter, r *http.Request, params StartSyncParams)
@@ -1213,6 +1248,20 @@ func (siw *ServerInterfaceWrapper) GetReturns(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// GetSinks operation middleware
+func (siw *ServerInterfaceWrapper) GetSinks(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSinks(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // StartSync operation middleware
 func (siw *ServerInterfaceWrapper) StartSync(w http.ResponseWriter, r *http.Request) {
 
@@ -1521,6 +1570,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/movers", wrapper.GetMovers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/returns", wrapper.GetReturns)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/connections", wrapper.GetConnections)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/sinks", wrapper.GetSinks)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/health", wrapper.GetHealth)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sync", wrapper.StartSync)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/connections/{name}/statements", wrapper.UploadStatement)
@@ -2963,6 +3013,55 @@ func (response GetReturns500JSONResponse) VisitGetReturnsResponse(w http.Respons
 	return err
 }
 
+type GetSinksRequestObject struct {
+}
+
+type GetSinksResponseObject interface {
+	VisitGetSinksResponse(w http.ResponseWriter) error
+}
+
+type GetSinks200JSONResponse []Sink
+
+func (response GetSinks200JSONResponse) VisitGetSinksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSinks401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetSinks401JSONResponse) VisitGetSinksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSinks500JSONResponse struct{ InternalJSONResponse }
+
+func (response GetSinks500JSONResponse) VisitGetSinksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StartSyncRequestObject struct {
 	Params StartSyncParams
 }
@@ -3359,6 +3458,9 @@ type StrictServerInterface interface {
 	// GetReturns What each account and the whole portfolio earned since the first deposit
 	// (GET /api/v1/returns)
 	GetReturns(ctx context.Context, request GetReturnsRequestObject) (GetReturnsResponseObject, error)
+	// GetSinks Every sink - state, last run, what it wrote, what it left out
+	// (GET /api/v1/sinks)
+	GetSinks(ctx context.Context, request GetSinksRequestObject) (GetSinksResponseObject, error)
 	// StartSync Start a sync now - of one connection, or of every usable one
 	// (POST /api/v1/sync)
 	StartSync(ctx context.Context, request StartSyncRequestObject) (StartSyncResponseObject, error)
@@ -3742,6 +3844,30 @@ func (sh *strictHandler) GetReturns(w http.ResponseWriter, r *http.Request, para
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetReturnsResponseObject); ok {
 		if err := validResponse.VisitGetReturnsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSinks operation middleware
+func (sh *strictHandler) GetSinks(w http.ResponseWriter, r *http.Request) {
+	var request GetSinksRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSinks(ctx, request.(GetSinksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSinks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSinksResponseObject); ok {
+		if err := validResponse.VisitGetSinksResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

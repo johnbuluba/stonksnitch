@@ -25,6 +25,7 @@ import (
 
 	"github.com/johnbuluba/stonksnitch/internal/engine"
 	"github.com/johnbuluba/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/sink"
 	"github.com/johnbuluba/stonksnitch/internal/store"
 )
 
@@ -45,10 +46,17 @@ type Raw interface {
 	RawBytes(ctx context.Context, connection string) (int64, error)
 }
 
+// Sinks is what the server needs of the sink runner.
+type Sinks interface {
+	Statuses() []sink.Status
+}
+
 // Deps is everything the server is built from.
 type Deps struct {
 	Engine Engine
 	Raw    Raw
+	// Sinks reports the sinks; nil when there are none.
+	Sinks Sinks
 	// Data is the normalised data; nil leaves the money endpoints out.
 	Data Data
 	// ReadToken and AdminToken are the API's bearer tokens. An empty token
@@ -313,6 +321,29 @@ func describe(st engine.Status) view {
 	return view{"failed", "bad", detail}
 }
 
+// describeSink is a sink's status in words.
+func describeSink(st sink.Status) view {
+	switch {
+	case st.Problem != "":
+		return view{"not configured", "idle", st.Problem}
+	case st.LastRun.IsZero():
+		return view{"waiting for the first run", "idle", ""}
+	case !st.OK:
+		return view{"failed", "bad", st.Error}
+	case st.Note != "":
+		return view{"ok", "warn", st.Note}
+	}
+	return view{"ok", "ok", ""}
+}
+
+// sinkStatuses is every sink's status; none without a runner.
+func (s *server) sinkStatuses() []sink.Status {
+	if s.Sinks == nil {
+		return nil
+	}
+	return s.Sinks.Statuses()
+}
+
 // keyDays returns how many whole days remain until the key expires.
 func keyDays(expires, now time.Time) int {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -326,6 +357,11 @@ type pageRow struct {
 	LastOK, NextDue                          string
 	Documents                                int
 	KeyDate, KeyIn, KeyTone                  string
+}
+
+// pageSink is a sink as the status page shows it.
+type pageSink struct {
+	Name, Kind, State, Tone, Detail, LastSuccess string
 }
 
 const pageTime = "2006-01-02 15:04"
@@ -345,6 +381,7 @@ func (s *server) statusPage(w http.ResponseWriter, r *http.Request) {
 		// for a browser that logged in.
 		CanLogIn, LoginFailed bool
 		Overview              *pageOverview
+		Sinks                 []pageSink
 	}{Version: s.Version, Now: now.Format(pageTime)}
 	if s.Data != nil {
 		data.CanLogIn = true
@@ -357,6 +394,21 @@ func (s *server) statusPage(w http.ResponseWriter, r *http.Request) {
 			}
 			data.Overview = overview
 		}
+	}
+	for _, st := range s.sinkStatuses() {
+		v := describeSink(st)
+		row := pageSink{Name: st.Name, Kind: st.Kind, State: v.State, Tone: v.Tone, Detail: v.Detail, LastSuccess: "never"}
+		// The tool's error may name an account: for a logged-in browser.
+		if !st.OK && st.Problem == "" && data.Overview == nil && row.Detail != "" {
+			row.Detail = ""
+			if data.CanLogIn {
+				row.Detail = "log in to see why"
+			}
+		}
+		if !st.LastSuccess.IsZero() {
+			row.LastSuccess = st.LastSuccess.UTC().Format(pageTime)
+		}
+		data.Sinks = append(data.Sinks, row)
 	}
 	for _, st := range statuses {
 		v := describe(st)

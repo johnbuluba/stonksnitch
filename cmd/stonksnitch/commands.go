@@ -218,7 +218,7 @@ func serveCmd(a *app) *cobra.Command {
 			srv := &http.Server{
 				Addr: a.cfg.Listen,
 				Handler: server.New(server.Deps{
-					Engine: eng, Raw: st, Data: st, ReadToken: a.cfg.API.ReadToken, AdminToken: a.cfg.API.AdminToken,
+					Engine: eng, Raw: st, Data: st, Sinks: sinks, ReadToken: a.cfg.API.ReadToken, AdminToken: a.cfg.API.AdminToken,
 					Version: version, Registry: reg, Metrics: metrics, Log: a.log, Background: ctx,
 				}),
 				ReadHeaderTimeout: 10 * time.Second,

@@ -19,6 +19,7 @@ import (
 	"github.com/johnbuluba/stonksnitch/api"
 	"github.com/johnbuluba/stonksnitch/internal/engine"
 	"github.com/johnbuluba/stonksnitch/internal/logging"
+	"github.com/johnbuluba/stonksnitch/internal/sink"
 	"github.com/johnbuluba/stonksnitch/internal/source"
 	"github.com/johnbuluba/stonksnitch/internal/store"
 )
@@ -62,6 +63,7 @@ var routes = map[string]route{
 	"GET /api/v1/returns":                        {read, true},
 	"GET /api/v1/connections":                    {read, false},
 	"GET /api/v1/health":                         {read, false},
+	"GET /api/v1/sinks":                          {read, false},
 	"POST /api/v1/sync":                          {admin, false},
 	"POST /api/v1/connections/{name}/statements": {admin, false},
 	"GET /api/v1/raw":                            {admin, false},
@@ -557,6 +559,21 @@ func (s *server) GetConnections(ctx context.Context, _ api.GetConnectionsRequest
 	})), nil
 }
 
+// GetSinks lists the sinks and how their runs are going.
+func (s *server) GetSinks(context.Context, api.GetSinksRequestObject) (api.GetSinksResponseObject, error) {
+	return api.GetSinks200JSONResponse(each(s.sinkStatuses(), func(st sink.Status) api.Sink {
+		out := api.Sink{Name: st.Name, Kind: st.Kind, State: describeSink(st).State, Problem: unlessEmpty(st.Problem),
+			Error: unlessEmpty(st.Error), Note: unlessEmpty(st.Note), Written: st.Written, Unchanged: st.Unchanged}
+		if !st.LastRun.IsZero() {
+			out.LastRun = stamp(&st.LastRun)
+		}
+		if !st.LastSuccess.IsZero() {
+			out.LastSuccess = stamp(&st.LastSuccess)
+		}
+		return out
+	})), nil
+}
+
 // GetHealth says in one answer whether anything needs the owner.
 func (s *server) GetHealth(ctx context.Context, _ api.GetHealthRequestObject) (api.GetHealthResponseObject, error) {
 	statuses, err := s.Engine.Statuses(ctx)
@@ -583,6 +600,15 @@ func (s *server) GetHealth(ctx context.Context, _ api.GetHealthRequestObject) (a
 				}
 				add(st.Name, "key_expiring", msg)
 			}
+		}
+	}
+	for _, st := range s.sinkStatuses() {
+		name := st.Name
+		switch {
+		case st.Problem != "":
+			problems = append(problems, api.HealthProblem{Sink: &name, Class: "not_configured", Message: st.Problem})
+		case !st.LastRun.IsZero() && !st.OK:
+			problems = append(problems, api.HealthProblem{Sink: &name, Class: "sink_failing", Message: st.Error})
 		}
 	}
 	if s.Data != nil {
