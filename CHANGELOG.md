@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.2](https://github.com/johnbuluba/stonksnitch/compare/v0.19.1...v0.19.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **trading212:** a corporate action is in the instrument's currency ([c156eea](https://github.com/johnbuluba/stonksnitch/commit/c156eea0c6e0c89fb7030f2abb6a36128068291b))
+
 ## [0.19.1](https://github.com/johnbuluba/stonksnitch/compare/v0.19.0...v0.19.1) (2026-12-20)
 
 
