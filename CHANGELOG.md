@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.19.0](https://github.com/johnbuluba/stonksnitch/compare/v0.18.0...v0.19.0) (2026-12-20)
+
+
+### Features
+
+* **sinks:** Ghostfolio: add up the bookkeeping rows (setting combine) ([72bd0b1](https://github.com/johnbuluba/stonksnitch/commit/72bd0b199eb0b325288aeedcc07e42f044bf30b2))
+
+
+### Bug Fixes
+
+* **sinks:** Ghostfolio: a new account starts with the connection's cash ([9eda5e4](https://github.com/johnbuluba/stonksnitch/commit/9eda5e4452597a24a6e3e806322c93623850a76c))
+* **sinks:** Ghostfolio: keep an instrument's listing when a lookup finds none ([bcd22d0](https://github.com/johnbuluba/stonksnitch/commit/bcd22d00aedd0ac8161b81af767e30d23a826ca7))
+* **sinks:** Ghostfolio: name a manual instrument after its trades ([980a27e](https://github.com/johnbuluba/stonksnitch/commit/980a27ed96a491ac50d5ca3e045708f9d27ffa51))
+
 ## [0.18.0](https://github.com/johnbuluba/stonksnitch/compare/v0.17.0...v0.18.0) (2026-12-20)
 
 
