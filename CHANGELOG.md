@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.18.0](https://github.com/johnbuluba/stonksnitch/compare/v0.17.0...v0.18.0) (2026-12-20)
+
+
+### Features
+
+* **sinks:** Ghostfolio sink that copies the history ([986009e](https://github.com/johnbuluba/stonksnitch/commit/986009e8941fe24b44214e4a9e3edb2e4884f205))
+* **sinks:** Ghostfolio: every row is an activity of its own ([3a519ec](https://github.com/johnbuluba/stonksnitch/commit/3a519ec00e95ade8d47c867df872f8bc36ed5366))
+* **sinks:** Ghostfolio: options as results, fees per day, fees in another currency on their own ([24dd5d4](https://github.com/johnbuluba/stonksnitch/commit/24dd5d4bf5eb04ac5d4f8b82c0b373d8f02897eb))
+
+
+### Bug Fixes
+
+* **sinks:** Ghostfolio: read only id and comment from the activity list ([e16760a](https://github.com/johnbuluba/stonksnitch/commit/e16760a8e28463f0c0d7fc1a985a6e2d48ba3c53))
+* **sinks:** Ghostfolio: try a read again when Ghostfolio fails it ([6ff871f](https://github.com/johnbuluba/stonksnitch/commit/6ff871f7e7c78d8b59165279b2e12aeb16a3b24e))
+
 ## [0.17.0](https://github.com/johnbuluba/stonksnitch/compare/v0.16.0...v0.17.0) (2026-12-18)
 
 
