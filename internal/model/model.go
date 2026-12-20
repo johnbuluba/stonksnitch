@@ -103,19 +103,22 @@ type Total struct {
 
 // Transaction is one dated movement.
 type Transaction struct {
-	Account     string
-	ExternalID  string
-	Time        time.Time
-	Type        string
-	BrokerType  string // the broker's own label
-	AssetClass  string
-	Symbol      string
-	ISIN        string
-	Name        string
-	Quantity    decimal.NullDecimal
-	Price       decimal.NullDecimal
-	Currency    string
-	Amount      decimal.NullDecimal // cash effect, negative when money leaves
+	Account    string
+	ExternalID string
+	Time       time.Time
+	Type       string
+	BrokerType string // the broker's own label
+	AssetClass string
+	Symbol     string
+	ISIN       string
+	Name       string
+	Quantity   decimal.NullDecimal
+	Price      decimal.NullDecimal
+	Currency   string
+	// Amount is the cash effect, negative when money leaves. For a trade
+	// it is the value of the trade itself; its fee is in Fee, not in the
+	// amount.
+	Amount      decimal.NullDecimal
 	Fee         decimal.NullDecimal
 	FeeCurrency string
 	Copied      bool // made through a copy

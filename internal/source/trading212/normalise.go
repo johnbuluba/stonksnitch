@@ -344,32 +344,18 @@ func order(account string, item map[string]any, env source.Env, recs *model.Reco
 		return err
 	}
 	x.Quantity = decimal.NewNullDecimal(quantity.Abs())
-	// The net value is what the trade moved in the account, its fees
-	// included, sent without a sign.
+	// The net value is what the trade moved in the account, sent without
+	// a sign. It includes the fees, which are kept apart: the amount is the
+	// trade's own value, as with the other brokers.
 	net, err := need(impact, "netValue", what)
 	if err != nil {
 		return err
-	}
-	x.Amount = decimal.NewNullDecimal(net.Abs())
-	switch text(o, "side") {
-	case "BUY":
-		x.Type = model.Buy
-		x.Amount.Decimal = x.Amount.Decimal.Neg()
-	case "SELL":
-		x.Type = model.Sell
-	default:
-		return fmt.Errorf("%s: neither a buy nor a sell: %q", what, text(o, "side"))
 	}
 	// The price is in the instrument's currency: it is kept only when
 	// that is also the amount's.
 	if x.Currency == ref.Currency {
 		if x.Price, err = optional(fill, "price", what); err != nil {
 			return err
-		}
-		// The price is in the instrument's currency, as on every fill; no
-		// money moves in the account's.
-		if ref.Currency != "" {
-			x.Currency = ref.Currency
 		}
 	}
 	taxes, _ := impact["taxes"].([]any)
@@ -386,6 +372,16 @@ func order(account string, item map[string]any, env source.Env, recs *model.Reco
 		}
 		fee = fee.Add(amount.Abs())
 		x.Fee, x.FeeCurrency = decimal.NewNullDecimal(fee), x.Currency
+	}
+	switch text(o, "side") {
+	case "BUY":
+		// Paid: the shares and, on top, the fees.
+		x.Type, x.Amount = model.Buy, decimal.NewNullDecimal(net.Abs().Sub(fee).Neg())
+	case "SELL":
+		// Received: the shares less the fees.
+		x.Type, x.Amount = model.Sell, decimal.NewNullDecimal(net.Abs().Add(fee))
+	default:
+		return fmt.Errorf("%s: neither a buy nor a sell: %q", what, text(o, "side"))
 	}
 	recs.Transactions = append(recs.Transactions, x)
 	return nil

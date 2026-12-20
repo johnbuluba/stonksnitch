@@ -97,9 +97,10 @@ Restart stonksnitch. The first sync starts right away.
   and reserved for pending orders.
 - **Orders that were never filled are left out.** Splits and other corporate actions
   are kept as `CORP_ACTION` with Trading 212's own label.
-- **The amount of a trade is what it moved in your account, fees included.** The fee
-  is also shown on its own: the sum of the charges Trading 212 lists for the trade in
-  the account's currency. A charge in another currency is not added.
+- **The amount of a trade is its value without the fees**, as with the other brokers:
+  what Trading 212 reports as moved in your account, less the charges it lists for the
+  trade. Those are the `fee`, summed in the account's currency. A charge in another
+  currency is not counted and stays in the amount.
 - **A split shows as two rows**, the old shares leaving and the new ones arriving,
   without a cash amount.
 - **Without the `metadata` permission** everything still works, but the asset class of

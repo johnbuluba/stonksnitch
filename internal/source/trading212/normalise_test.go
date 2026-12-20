@@ -182,7 +182,7 @@ func TestOrders(t *testing.T) {
 		"fill":{"id":70,"filledAt":"2026-12-01T10:00:00.123Z","type":"TRADE","quantity":2,"price":13,
 		"walletImpact":{"currency":"EUR","fxRate":1.08,"netValue":24.3,"taxes":[{"name":"CURRENCY_CONVERSION_FEE","quantity":-0.04,"currency":"EUR"},{"name":"FINRA_FEE","quantity":0.01,"currency":"USD"}]}}}`
 	sell := `{"order":{"id":8,"side":"SELL","ticker":"SAPd_EQ","instrument":{"currency":"EUR","isin":"DE0000000001","name":"Sap","ticker":"SAPd_EQ"}},
-		"fill":{"id":80,"filledAt":"2026-12-02T10:00:00Z","type":"TRADE","quantity":-3,"price":100,"walletImpact":{"currency":"EUR","netValue":-299.5,"taxes":[]}}}`
+		"fill":{"id":80,"filledAt":"2026-12-02T10:00:00Z","type":"TRADE","quantity":-3,"price":100,"walletImpact":{"currency":"EUR","netValue":-299.5,"taxes":[{"name":"STAMP_DUTY","quantity":-0.5,"currency":"EUR"}]}}}`
 	// Trading 212 sends a split as a sell of the old shares and a buy of the
 	// new ones, each with a net value although no money moves.
 	split := `{"order":{"id":9,"side":"SELL","ticker":"ACME_US_EQ","instrument":{"currency":"USD","isin":"US0000000001","name":"Acme Inc","ticker":"ACME_US_EQ"}},"fill":{"id":90,"filledAt":"2026-12-03T10:00:00Z","type":"STOCK_SPLIT","quantity":-10,"price":2,"walletImpact":{"currency":"EUR","netValue":250.5,"taxes":[]}}}`
@@ -199,9 +199,11 @@ func TestOrders(t *testing.T) {
 		t.Errorf("buy %+v", b)
 	}
 	null(t, "buy quantity", b.Quantity, "2")
-	null(t, "buy amount", b.Amount, "-24.3") // money leaves on a buy, whatever sign the broker uses
-	null(t, "buy fee", b.Fee, "0.04")        // only what is in the amount's currency
-	null(t, "buy price", b.Price, "")        // quoted in USD: not a price in EUR
+	// The trade's own value: the broker's net value includes the fee,
+	// which is kept apart. Money leaves on a buy, whatever sign is used.
+	null(t, "buy amount", b.Amount, "-24.26")
+	null(t, "buy fee", b.Fee, "0.04") // only what is in the amount's currency
+	null(t, "buy price", b.Price, "") // quoted in USD: not a price in EUR
 	if b.Instrument.Key != "ACME_US_EQ" || b.Instrument.Market != "US" || b.Instrument.Currency != "USD" {
 		t.Errorf("buy instrument %+v", b.Instrument)
 	}
@@ -213,9 +215,9 @@ func TestOrders(t *testing.T) {
 		t.Errorf("sell %+v", s)
 	}
 	null(t, "sell quantity", s.Quantity, "3")
-	null(t, "sell amount", s.Amount, "299.5")
+	null(t, "sell amount", s.Amount, "300") // 3 × 100: the fee came off the net value
 	null(t, "sell price", s.Price, "100")
-	null(t, "sell fee", s.Fee, "")
+	null(t, "sell fee", s.Fee, "0.5")
 	c := recs.Transactions[2]
 	if c.Type != model.CorpAction || c.BrokerType != "STOCK_SPLIT" || c.ExternalID != "order:9:fill:90" {
 		t.Errorf("split %+v", c)
