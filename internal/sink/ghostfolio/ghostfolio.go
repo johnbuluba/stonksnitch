@@ -124,7 +124,34 @@ type client struct {
 	token string
 }
 
+// A read is tried again when Ghostfolio fails it: with many activities, a
+// read that waits on Ghostfolio's portfolio calculation answers 500 when
+// the calculation takes longer than its job queue allows, and works once
+// the calculation is done. Writes are not tried again, as they could
+// double up.
+var retryWait = 2 * time.Minute
+
+const retries = 3
+
+// serverError is an answer of Ghostfolio's in the 5xx range.
+type serverError struct{ error }
+
 func (c *client) do(ctx context.Context, method, path string, body, out any) error {
+	for try := 0; ; try++ {
+		err := c.once(ctx, method, path, body, out)
+		var failed serverError
+		if err == nil || method != http.MethodGet || try == retries || !errors.As(err, &failed) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(retryWait):
+		}
+	}
+}
+
+func (c *client) once(ctx context.Context, method, path string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -157,7 +184,11 @@ func (c *client) do(ctx context.Context, method, path string, body, out any) err
 		if len(text) > 300 {
 			text = text[:300] + "…"
 		}
-		return fmt.Errorf("%s %s: Ghostfolio answered %d: %s", method, strings.SplitN(path, "?", 2)[0], resp.StatusCode, text)
+		err := fmt.Errorf("%s %s: Ghostfolio answered %d: %s", method, strings.SplitN(path, "?", 2)[0], resp.StatusCode, text)
+		if resp.StatusCode/100 == 5 {
+			return serverError{err}
+		}
+		return err
 	}
 	if out == nil {
 		return nil

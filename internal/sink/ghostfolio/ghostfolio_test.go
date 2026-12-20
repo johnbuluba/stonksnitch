@@ -29,6 +29,10 @@ type fakeGhostfolio struct {
 	deletes    int
 	lookups    map[string][]lookupItem
 	next       int
+	// failReads is how many reads of the accounts answer 500 first, as
+	// Ghostfolio does when its portfolio calculation stalls.
+	failReads int
+	reads     int
 }
 
 func newFake() *fakeGhostfolio {
@@ -57,6 +61,12 @@ func (f *fakeGhostfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts":
+		f.reads++
+		if f.failReads > 0 {
+			f.failReads--
+			http.Error(w, `{"statusCode":500,"message":"Internal server error"}`, http.StatusInternalServerError)
+			return
+		}
 		reply(map[string]any{"accounts": f.accounts})
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/accounts":
 		var a account
@@ -220,6 +230,28 @@ func TestARunWithNothingNewWritesNothing(t *testing.T) {
 	res, err := Ghostfolio{}.PushHistory(ctx, cfg, d, accounts)
 	if err != nil || res.Written != 0 || res.Unchanged != 3 || f.imports != imports || f.deletes != 0 {
 		t.Fatalf("%+v %v imports %d deletes %d", res, err, f.imports-imports, f.deletes)
+	}
+}
+
+func TestAReadThatFailsOnTheServerIsTriedAgain(t *testing.T) {
+	f, cfg := setup(t)
+	defer func(w time.Duration) { retryWait = w }(retryWait)
+	retryWait = time.Millisecond
+	f.failReads = 2
+	res, err := Ghostfolio{}.PushHistory(ctx, cfg, history(), accounts)
+	if err != nil || res.Written != 3 || f.reads != 3 {
+		t.Fatalf("%+v %v after %d reads", res, err, f.reads)
+	}
+}
+
+func TestAReadThatKeepsFailingGivesUp(t *testing.T) {
+	f, cfg := setup(t)
+	defer func(w time.Duration) { retryWait = w }(retryWait)
+	retryWait = time.Millisecond
+	f.failReads = 100
+	_, err := Ghostfolio{}.PushHistory(ctx, cfg, history(), accounts)
+	if err == nil || !strings.Contains(err.Error(), "answered 500") || f.reads != retries+1 {
+		t.Fatalf("%v after %d reads", err, f.reads)
 	}
 }
 
