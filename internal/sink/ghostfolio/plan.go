@@ -87,6 +87,7 @@ type planner struct {
 	// dividend finds the dividend a tax row belongs to.
 	dividend map[string]string
 	skipped  map[string]int
+	combine  bool
 }
 
 func (p *planner) get(key string, r store.SinkRow, typ string) *group {
@@ -116,9 +117,26 @@ func (p *planner) own(r store.SinkRow, which string, amount decimal.Decimal) {
 	if amount.IsNegative() {
 		typ = model.Fee
 	}
-	g := p.get(key(r)+":"+which, r, typ)
+	k := key(r) + ":" + which
+	if p.combine {
+		// A month of overnight fees, of a few cents each, is one activity,
+		// dated at the month's last.
+		k = r.Account + ":month:" + which + ":" + typ + ":" + r.Currency + ":" + r.Time[:7] + ":" + copyOf(r)
+	}
+	g := p.get(k, r, typ)
 	g.Own, g.Instrument = which, ""
+	if r.Time > g.Date {
+		g.Date = r.Time
+	}
 	g.money = g.money.Add(amount.Abs())
+}
+
+// copyOf says whether a row was made by copying another trader.
+func copyOf(r store.SinkRow) string {
+	if r.Copied {
+		return "copy"
+	}
+	return "own"
 }
 
 // contract adds a row of a contract (CFD) position, whose rows share the
@@ -154,10 +172,15 @@ func (p *planner) derivative(r store.SinkRow, amount decimal.Decimal) {
 
 // planHistory turns a connection's rows into Ghostfolio activities; held
 // names the symbols the connection holds now. Deposits, withdrawals,
-// transfers and exchanges are left to the account's cash balance; a split
-// needs nothing, as the brokers adjust the positions it touches.
-func planHistory(held map[string]bool, rows []store.SinkRow) plan {
-	p := &planner{groups: map[string]*group{}, dividend: map[string]string{}, skipped: map[string]int{}}
+// transfers and exchanges are left to the account's cash balance. Splits
+// are not rows: a broker that leaves the trades before a split as they
+// were leaves Ghostfolio with the old number of shares.
+//
+// With combine, the bookkeeping rows are added up: dividends per
+// instrument and pay date (eToro pays one per position), fees, interest
+// and money back per month. Trades always stay one activity each.
+func planHistory(held map[string]bool, rows []store.SinkRow, combine bool) plan {
+	p := &planner{groups: map[string]*group{}, dividend: map[string]string{}, skipped: map[string]int{}, combine: combine}
 	var taxes []store.SinkRow
 	for _, r := range rows {
 		amount, hasAmount := num(r.Amount)
@@ -208,6 +231,9 @@ func planHistory(held map[string]bool, rows []store.SinkRow) plan {
 				continue
 			}
 			k := key(r)
+			if p.combine {
+				k = r.Account + ":dividend:" + r.Instrument + ":" + r.Currency + ":" + r.Time[:10] + ":" + copyOf(r)
+			}
 			g := p.get(k, r, model.Dividend)
 			g.money = g.money.Add(amount)
 			tk := taxKey(r)
@@ -299,11 +325,7 @@ func planHistory(held map[string]bool, rows []store.SinkRow) plan {
 // taxKey matches a tax row to its dividend: same account, instrument, day
 // and copy.
 func taxKey(r store.SinkRow) string {
-	copied := "own"
-	if r.Copied {
-		copied = "copy"
-	}
-	return r.Account + "|" + r.Instrument + "|" + r.Time[:10] + "|" + r.Currency + "|" + copied
+	return r.Account + "|" + r.Instrument + "|" + r.Time[:10] + "|" + r.Currency + "|" + copyOf(r)
 }
 
 // heldOf is the set of symbols a history says are held now.

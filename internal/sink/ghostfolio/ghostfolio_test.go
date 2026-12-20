@@ -352,6 +352,8 @@ func TestAChangedRowIsReplacedAndHandEnteredActivitiesStay(t *testing.T) {
 
 func TestRefusesToRemoveMostOfTheHistory(t *testing.T) {
 	f, cfg := setup(t)
+	// Many fee rows make the volume: each one an activity.
+	cfg.Settings["combine"] = "false"
 	var rows []store.SinkRow
 	for i := range 300 {
 		rows = append(rows, row(strconv.Itoa(i), dayAfter(i), "FEE", "", "", "", "", "USD", "-"+strconv.Itoa(i+1)))
@@ -384,6 +386,8 @@ func TestRemovesNothingWhileTheFiguresAreRebuilt(t *testing.T) {
 
 func TestImportsInBatches(t *testing.T) {
 	f, cfg := setup(t)
+	// Many fee rows make the volume: each one an activity.
+	cfg.Settings["combine"] = "false"
 	var rows []store.SinkRow
 	for i := range 1200 {
 		rows = append(rows, row(strconv.Itoa(i), dayAfter(i), "INTEREST", "", "", "", "", "USD", strconv.Itoa(i+1)))
@@ -424,6 +428,19 @@ func TestCheck(t *testing.T) {
 	}
 	if err := (Ghostfolio{}).Check(sink.Config{Settings: map[string]string{"url": "ghostfolio"}, Secrets: map[string]string{"access_token": "x"}}); err == nil {
 		t.Error("accepted a url without a scheme")
+	}
+	cfg := sink.Config{Settings: map[string]string{"url": "http://ghostfolio:3333", "combine": "yes"}, Secrets: map[string]string{"access_token": "x"}}
+	if err := (Ghostfolio{}).Check(cfg); err == nil || !strings.Contains(err.Error(), "setting combine") {
+		t.Errorf("combine yes: %v", err)
+	}
+}
+
+func TestTheSinkCombinesUnlessToldNot(t *testing.T) {
+	if !combines(sink.Config{Settings: map[string]string{}}) || !combines(sink.Config{Settings: map[string]string{"combine": "true"}}) {
+		t.Error("does not combine by default")
+	}
+	if combines(sink.Config{Settings: map[string]string{"combine": "false"}}) {
+		t.Error("combines when told not to")
 	}
 }
 

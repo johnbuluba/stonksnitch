@@ -38,6 +38,11 @@ func TestAgainstARealServer(t *testing.T) {
 	if err != nil || base == "" {
 		t.Fatalf("base currency %q: %v", base, err)
 	}
+	cfg := sink.Config{Name: "trial", BaseCurrency: base, Settings: map[string]string{"url": u},
+		Secrets: map[string]string{"access_token": os.Getenv("STONKSNITCH_GHOSTFOLIO_TEST_TOKEN")}}
+	if c := os.Getenv("STONKSNITCH_GHOSTFOLIO_TEST_COMBINE"); c != "" {
+		cfg.Settings["combine"] = c
+	}
 	var accounts []sink.Account
 	for _, pair := range strings.Split(os.Getenv("STONKSNITCH_GHOSTFOLIO_TEST_ACCOUNTS"), ",") {
 		conn, to, ok := strings.Cut(strings.TrimSpace(pair), "=")
@@ -49,11 +54,9 @@ func TestAgainstARealServer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := planHistory(heldOf(h), h.Rows)
+		p := planHistory(heldOf(h), h.Rows, combines(cfg))
 		t.Logf("%s: %d rows become %d activities; left out %v; cash %v on %s", conn, len(h.Rows), len(p.Activities), p.Skipped, str(h.Cash), h.Day)
 	}
-	cfg := sink.Config{Name: "trial", BaseCurrency: base, Settings: map[string]string{"url": u},
-		Secrets: map[string]string{"access_token": os.Getenv("STONKSNITCH_GHOSTFOLIO_TEST_TOKEN")}}
 
 	start := time.Now()
 	res, err := Ghostfolio{}.PushHistory(ctx, cfg, s, accounts)

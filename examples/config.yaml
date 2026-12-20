@@ -69,6 +69,8 @@ connections:
 #     interval: 6h
 #     settings:
 #       url: http://ghostfolio:3333
+#       # combine: "false"   # every row as it is; by default dividends per pay date
+#       #                      # and fees per month are added up, trades never are
 #     secrets:
 #       access_token: GHOSTFOLIO_ACCESS_TOKEN
 #     accounts:

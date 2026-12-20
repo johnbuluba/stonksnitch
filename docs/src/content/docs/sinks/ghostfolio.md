@@ -13,9 +13,9 @@ date. You no longer import CSV files by hand.
 | In stonksnitch | In Ghostfolio |
 |---|---|
 | Buys and sells of shares, ETFs and crypto | `BUY` and `SELL`, with the trade's fee |
-| Dividends | `DIVIDEND`, with the tax withheld on the same holding and day as its fee |
-| Fees (overnight fees, stamp duty, spreads) | `FEE` |
-| Money back and interest | `INTEREST`, as Ghostfolio has no negative fee |
+| Dividends | `DIVIDEND`, one per holding and pay date, with the tax withheld as its fee |
+| Fees (overnight fees, stamp duty, spreads) | `FEE`, one per month |
+| Money back and interest | `INTEREST`, one per month, as Ghostfolio has no negative fee |
 | A closed CFD | its result on the day it closed: `INTEREST` for a profit, `FEE` for a loss |
 | An option no longer held | its result on its last trade: `INTEREST` for a profit, `FEE` for a loss |
 | Deposits, withdrawals, transfers, exchanges | nothing: they are part of the account's **cash balance** |
@@ -55,16 +55,24 @@ as holdings or in the allocation charts.
 Options that stonksnitch can't tie to an instrument are treated the same way. Once an
 option is no longer held, sold or expired, its trades become one result.
 
-### Every row is an activity
+### Trades one by one, bookkeeping added up
 
-Each trade, fee, dividend and interest payment becomes an activity of its own, at its
-own time: nothing is added up. Trades made by copying another trader on eToro carry
-the tag **Copy trading**, so you can filter them.
+Every trade is an activity of its own, at its own time and price. The bookkeeping rows
+are added up, as Ghostfolio can't show them any finer:
 
-Copy trading makes many small trades, and eToro charges an overnight fee per CFD per
-night, so an eToro account can bring tens of thousands of activities. Ghostfolio works
-out the whole portfolio from its activities, and at that size it is slow and needs a
-lot of memory (see below).
+- **Dividends** per holding and pay date. eToro pays a dividend per position, and
+  Ghostfolio keeps one holding per instrument, so ten rows of 0.30 say what one of 3.00
+  says.
+- **Fees, money back and interest** per month, dated at the month's last row. eToro
+  charges an overnight fee per CFD per night, a few cents each.
+
+This keeps an eToro account to about half the activities, and Ghostfolio works out the
+whole portfolio from its activities, so it is that much faster. Every row stays in
+stonksnitch. To send each row as it is, set `combine: "false"`; switching either way
+replaces the sink's activities on the next run (see the note on removals below).
+
+Activities made by copying another trader on eToro carry the tag **Copy trading**, so
+you can filter them, and are added up apart from your own.
 
 ## Keeping it in sync
 
@@ -120,6 +128,7 @@ or are gone. A changed activity is removed and added again.
 | Setting | Meaning |
 |---|---|
 | `url` | where Ghostfolio answers. **Required.** |
+| `combine` | `"true"` (the default) adds up dividends per holding and pay date, and fees and interest per month; `"false"` sends every row as it is. Trades are always sent one by one. |
 
 | Secret | Meaning |
 |---|---|
@@ -131,10 +140,17 @@ account that doesn't exist yet is made, in your
 
 ## Good to know
 
-- **Splits.** Ghostfolio has no split activity, and Yahoo's past prices are adjusted
-  for splits. The brokers adjust the positions a split touches, so holdings come out
-  right. A holding bought and sold entirely before a split is valued against the
-  adjusted prices, though, so the history chart dips over that stretch.
+- **Holdings the history doesn't explain.** Ghostfolio works out holdings from
+  activities alone, so a gap in what the broker reports shows as a holding that isn't
+  there: shares bought before the history the broker gives, a split the broker's trades
+  don't reflect (Ghostfolio has no split activity), or shares that arrived by a
+  corporate action. stonksnitch's own figures are right, as they come from what the
+  broker holds. In Ghostfolio, add the missing activity by hand, such as the purchase,
+  or a sale at price 0 for the shares a reverse split took away. **The sink never
+  touches activities it didn't write**, so a hand-made correction stays.
+- **Splits and prices.** Yahoo's past prices are adjusted for splits, so a holding
+  bought and sold entirely before a split is valued against the adjusted prices, and
+  the history chart dips over that stretch.
 - **Some rows are left out.** A trade without an instrument or without a quantity
   can't be expressed in Ghostfolio. A fee charged in another currency than its trade
   goes in as a fee of its own, as Ghostfolio takes a trade's fee in the trade's

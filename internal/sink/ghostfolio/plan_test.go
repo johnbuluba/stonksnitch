@@ -39,7 +39,7 @@ func TestPlanSendsTradesAtWhatWasPaid(t *testing.T) {
 	// eToro quotes the price in the listing's currency (pence here) and
 	// the money in dollars: the money decides.
 	sell := row("2", "2025-02-03T10:00:00Z", "SELL", "STOCK", "US1", "-4", "300", "USD", "12")
-	p := planHistory(nil, []store.SinkRow{buy, sell})
+	p := planHistory(nil, []store.SinkRow{buy, sell}, false)
 	got := byKey(p)
 	b, s := got["a:1"], got["a:2"]
 	if b.Type != "BUY" || b.Instrument != "US1" || b.Quantity.String() != "4" || b.UnitPrice.String() != "2.6" ||
@@ -62,7 +62,7 @@ func TestPlanSendsCopiedTradesOneByOne(t *testing.T) {
 	for _, r := range []*store.SinkRow{&r1, &r2, &r3} {
 		r.Copied = true
 	}
-	p := planHistory(nil, []store.SinkRow{r1, r2, r3, own})
+	p := planHistory(nil, []store.SinkRow{r1, r2, r3, own}, false)
 	if len(p.Activities) != 4 {
 		t.Fatalf("%+v", p.Activities)
 	}
@@ -79,7 +79,7 @@ func TestPlanPutsWithheldTaxOnTheDividend(t *testing.T) {
 	div := row("1", "2025-03-01T09:00:00Z", "DIVIDEND", "STOCK", "US1", "", "", "USD", "10")
 	tax := row("2", "2025-03-01T09:00:01Z", "WHT", "STOCK", "US1", "", "", "USD", "-1.5")
 	stray := row("3", "2025-04-01T09:00:00Z", "WHT", "STOCK", "US2", "", "", "USD", "-2")
-	p := planHistory(nil, []store.SinkRow{div, tax, stray})
+	p := planHistory(nil, []store.SinkRow{div, tax, stray}, false)
 	got := byKey(p)
 	d := got["a:1"]
 	if d.Type != "DIVIDEND" || d.Quantity.String() != "1" || d.UnitPrice.String() != "10" || d.Fee.String() != "1.5" {
@@ -99,7 +99,7 @@ func TestPlanSendsFeesAndRefunds(t *testing.T) {
 	refund := row("2", "2025-03-02T00:00:00Z", "FEE", "CFD", "US1", "", "", "USD", "0.10")
 	interest := row("3", "2025-03-03T00:00:00Z", "INTEREST", "", "", "", "", "USD", "1.20")
 	again := row("4", "2025-03-01T12:00:00Z", "FEE", "CFD", "US1", "", "", "USD", "-0.20")
-	got := byKey(planHistory(nil, []store.SinkRow{fee, refund, interest, again}))
+	got := byKey(planHistory(nil, []store.SinkRow{fee, refund, interest, again}, false))
 	if f := got["a:1:fees"]; f.Type != "FEE" || f.Own != ownFees || f.Quantity.String() != "0" ||
 		f.UnitPrice.String() != "0" || f.Fee.String() != "0.3" || f.Date != "2025-03-01T00:00:00Z" {
 		t.Errorf("fee %+v", f)
@@ -128,7 +128,7 @@ func TestPlanSendsAClosedCFDAsItsResult(t *testing.T) {
 	lostClose := row("78:close", "2025-01-05T10:00:00Z", "SELL", "CFD", "US1", "1", "4", "USD", "4")
 	lostClose.Fee, lostClose.FeeCurrency = sp("0.25"), "USD"
 	stillOpen := row("79:open", "2025-01-02T10:00:00Z", "BUY", "CFD", "US1", "1", "5", "USD", "-5")
-	p := planHistory(nil, []store.SinkRow{open, closing, lostOpen, lostClose, stillOpen})
+	p := planHistory(nil, []store.SinkRow{open, closing, lostOpen, lostClose, stillOpen}, false)
 	got := byKey(p)
 	if w := got["a:cfd:77"]; w.Type != "INTEREST" || w.Own != ownCFD || w.UnitPrice.String() != "6.5" || w.Date != "2025-01-09T10:00:00Z" {
 		t.Errorf("won %+v", w)
@@ -150,7 +150,7 @@ func TestPlanLeavesCashMovementsToTheBalance(t *testing.T) {
 		row("4", "2025-01-03T10:00:00Z", "CORP_ACTION", "STOCK", "US1", "", "", "USD", "0"),
 		row("5", "2025-01-03T10:00:00Z", "BUY", "STOCK", "", "1", "", "USD", "-3"),
 	}
-	p := planHistory(nil, rows)
+	p := planHistory(nil, rows, false)
 	if len(p.Activities) != 0 || p.Skipped["trade without instrument"] != 1 {
 		t.Errorf("%+v skipped %v", p.Activities, p.Skipped)
 	}
@@ -161,7 +161,7 @@ func TestPlanKeysAreStable(t *testing.T) {
 		row("2", "2025-02-03T10:00:00Z", "SELL", "STOCK", "US1", "-4", "", "USD", "12"),
 		row("1", "2025-01-02T10:00:00Z", "BUY", "STOCK", "US1", "4", "", "USD", "-10"),
 	}
-	a, b := planHistory(nil, rows), planHistory(nil, []store.SinkRow{rows[1], rows[0]})
+	a, b := planHistory(nil, rows, false), planHistory(nil, []store.SinkRow{rows[1], rows[0]}, false)
 	if len(a.Activities) != 2 || a.Activities[0].Key != b.Activities[0].Key || a.Activities[0].Key != "a:1" {
 		t.Errorf("%+v vs %+v", a.Activities, b.Activities)
 	}
@@ -178,7 +178,7 @@ func TestPlanSendsEachCopiedCFDAsItsOwnResult(t *testing.T) {
 	add("1", "2025-01-09T10:00:00Z", "-10", "13") // +3
 	add("2", "2025-01-09T16:00:00Z", "-10", "9")  // -1
 	add("3", "2025-01-10T10:00:00Z", "-10", "8")  // -2
-	p := planHistory(nil, rows)
+	p := planHistory(nil, rows, false)
 	got := byKey(p)
 	if len(p.Activities) != 3 {
 		t.Fatalf("%+v", p.Activities)
@@ -197,7 +197,7 @@ func TestPlanSendsEachCopiedCFDAsItsOwnResult(t *testing.T) {
 func TestPlanSendsAFeeInAnotherCurrencyOnItsOwn(t *testing.T) {
 	buy := row("1", "2025-01-02T10:00:00Z", "BUY", "STOCK", "US1", "4", "", "USD", "-10")
 	buy.Fee, buy.FeeCurrency = sp("1.20"), "EUR"
-	got := byKey(planHistory(nil, []store.SinkRow{buy}))
+	got := byKey(planHistory(nil, []store.SinkRow{buy}, false))
 	if b := got["a:1"]; b.Type != "BUY" || !b.Fee.IsZero() || b.UnitPrice.String() != "2.5" {
 		t.Errorf("buy %+v", b)
 	}
@@ -221,7 +221,7 @@ func TestPlanSendsAnOptionNoLongerHeldAsItsResult(t *testing.T) {
 		// Still held.
 		opt("4", "2025-04-02T10:00:00Z", "BUY", "1", "-6", "+ABC.C15"),
 	}
-	p := planHistory(map[string]bool{"+ABC.C15": true}, rows)
+	p := planHistory(map[string]bool{"+ABC.C15": true}, rows, false)
 	got := byKey(p)
 	if a := got["a:option:+ABC.C10"]; a.Type != "FEE" || a.Own != ownCFD || a.Fee.String() != "2" || a.Date != "2025-02-02T10:00:00Z" {
 		t.Errorf("sold %+v", a)
@@ -231,5 +231,65 @@ func TestPlanSendsAnOptionNoLongerHeldAsItsResult(t *testing.T) {
 	}
 	if len(p.Activities) != 2 || p.Skipped["open option"] != 1 {
 		t.Errorf("%+v skipped %v", p.Activities, p.Skipped)
+	}
+}
+
+func TestPlanCombinesDividendsPerInstrumentAndPayDate(t *testing.T) {
+	a := row("1", "2025-03-01T10:00:00Z", "DIVIDEND", "STOCK", "US1", "", "", "USD", "3")
+	b := row("2", "2025-03-01T10:00:05Z", "DIVIDEND", "STOCK", "US1", "", "", "USD", "2")
+	ta := row("3", "2025-03-01T10:00:00Z", "WHT", "STOCK", "US1", "", "", "USD", "-0.45")
+	tb := row("4", "2025-03-01T10:00:05Z", "WHT", "STOCK", "US1", "", "", "USD", "-0.30")
+	next := row("5", "2025-03-02T10:00:00Z", "DIVIDEND", "STOCK", "US1", "", "", "USD", "1")
+	copied := row("6", "2025-03-01T10:00:00Z", "DIVIDEND", "STOCK", "US1", "", "", "USD", "0.5")
+	copied.Copied = true
+	p := planHistory(nil, []store.SinkRow{a, b, ta, tb, next, copied}, true)
+	if len(p.Activities) != 3 {
+		t.Fatalf("%+v", p.Activities)
+	}
+	got := byKey(p)
+	if d := got["a:dividend:US1:USD:2025-03-01:own"]; d.Type != "DIVIDEND" || d.Quantity.String() != "1" || d.UnitPrice.String() != "5" || d.Fee.String() != "0.75" {
+		t.Errorf("combined %+v", d)
+	}
+	if d := got["a:dividend:US1:USD:2025-03-02:own"]; d.UnitPrice.String() != "1" {
+		t.Errorf("next day %+v", d)
+	}
+	// Copied positions keep their own activity, tagged as copy trading.
+	if d := got["a:dividend:US1:USD:2025-03-01:copy"]; !d.Copied || d.UnitPrice.String() != "0.5" {
+		t.Errorf("copied %+v", d)
+	}
+}
+
+func TestPlanCombinesFeesAndInterestPerMonth(t *testing.T) {
+	rows := []store.SinkRow{
+		row("1", "2025-03-01T00:00:00Z", "FEE", "CFD", "US1", "", "", "USD", "-0.30"),
+		row("2", "2025-03-15T00:00:00Z", "FEE", "CFD", "US2", "", "", "USD", "-0.20"),
+		row("3", "2025-04-01T00:00:00Z", "FEE", "CFD", "US1", "", "", "USD", "-0.10"),
+		row("4", "2025-03-02T00:00:00Z", "INTEREST", "", "", "", "", "USD", "0.10"),
+		row("5", "2025-03-20T00:00:00Z", "FEE", "CFD", "US1", "", "", "USD", "0.20"),
+	}
+	p := planHistory(nil, rows, true)
+	if len(p.Activities) != 3 {
+		t.Fatalf("%+v", p.Activities)
+	}
+	got := byKey(p)
+	// Dated at the month's last row, so never in the future.
+	if f := got["a:month:fees:FEE:USD:2025-03:own"]; f.Type != "FEE" || f.Own != ownFees || f.Fee.String() != "0.5" || f.Date != "2025-03-15T00:00:00Z" {
+		t.Errorf("March fees %+v", f)
+	}
+	if f := got["a:month:fees:FEE:USD:2025-04:own"]; f.Fee.String() != "0.1" {
+		t.Errorf("April fees %+v", f)
+	}
+	// Money back is income, added up with the interest.
+	if i := got["a:month:fees:INTEREST:USD:2025-03:own"]; i.Type != "INTEREST" || i.UnitPrice.String() != "0.3" || i.Date != "2025-03-20T00:00:00Z" {
+		t.Errorf("March income %+v", i)
+	}
+}
+
+func TestPlanKeepsTradesOneByOneWhenCombining(t *testing.T) {
+	r1 := row("1", "2025-01-02T10:00:00Z", "BUY", "STOCK", "US1", "1", "", "USD", "-10")
+	r2 := row("2", "2025-01-02T10:00:01Z", "BUY", "STOCK", "US1", "1", "", "USD", "-11")
+	r1.Copied, r2.Copied = true, true
+	if p := planHistory(nil, []store.SinkRow{r1, r2}, true); len(p.Activities) != 2 {
+		t.Errorf("%+v", p.Activities)
 	}
 }

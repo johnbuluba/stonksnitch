@@ -56,8 +56,19 @@ func (Ghostfolio) Check(cfg sink.Config) error {
 	if u, err := url.Parse(cfg.Settings["url"]); err != nil || u.Scheme == "" || u.Host == "" {
 		return fmt.Errorf("setting url: %q is not a URL such as http://ghostfolio:3333", cfg.Settings["url"])
 	}
+	switch cfg.Settings["combine"] {
+	case "", "true", "false":
+	default:
+		return fmt.Errorf("setting combine: %q is not true or false", cfg.Settings["combine"])
+	}
 	return nil
 }
+
+// combines says whether the sink adds up the bookkeeping rows (see
+// planHistory). It does unless told not to: Ghostfolio works out the whole
+// portfolio from its activities, and daily fees of a few cents each would
+// make up most of them.
+func combines(cfg sink.Config) bool { return cfg.Settings["combine"] != "false" }
 
 // Push implements sink.Sink; the runner calls PushHistory instead.
 func (Ghostfolio) Push(context.Context, sink.Config, []sink.Value) (sink.Result, error) {
@@ -324,7 +335,7 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 	if err != nil {
 		return res, err
 	}
-	p := planHistory(heldOf(h), h.Rows)
+	p := planHistory(heldOf(h), h.Rows, combines(cfg))
 	have, err := c.activities(ctx, acct.ID)
 	if err != nil {
 		return res, err
