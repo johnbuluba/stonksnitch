@@ -16,10 +16,11 @@ date. You no longer import CSV files by hand.
 | Dividends | `DIVIDEND`, one per holding and pay date, with the tax withheld as its fee |
 | Fees (overnight fees, stamp duty, spreads) | `FEE`, one per month |
 | Money back and interest | `INTEREST`, one per month, as Ghostfolio has no negative fee |
-| Shares a corporate action moves, when the broker gives their number (Trading 212's splits and share handouts) | `SELL` of the old shares and `BUY` of the new, at the broker's price, which carries their cost across; shares handed out arrive at no cost |
+| Shares a corporate action moves, when the broker gives their number (Trading 212's and Interactive Brokers' splits and share handouts) | `SELL` of the old shares and `BUY` of the new, at the broker's price, which carries their cost across; shares handed out arrive at no cost |
 | A closed CFD | its result on the day it closed: `INTEREST` for a profit, `FEE` for a loss |
 | An option no longer held | its result on its last trade: `INTEREST` for a profit, `FEE` for a loss |
-| Deposits, withdrawals, transfers, exchanges | nothing: they are part of the account's **cash balance** |
+| Shares moved into or out of the account by a transfer (Interactive Brokers) | `BUY` or `SELL` at the value they were moved at |
+| Deposits, withdrawals, money transfers, exchanges | nothing: they are part of the account's **cash balance** |
 
 Every run also sets the account's cash balance for the day: the cash at the broker
 plus what open CFDs are worth. The account's total in Ghostfolio is then the

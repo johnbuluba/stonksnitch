@@ -172,7 +172,8 @@ func (p *planner) derivative(r store.SinkRow, amount decimal.Decimal) {
 
 // planHistory turns a connection's rows into Ghostfolio activities; held
 // names the symbols the connection holds now. Deposits, withdrawals,
-// transfers and exchanges are left to the account's cash balance. Splits
+// money transfers and exchanges are left to the account's cash balance;
+// shares a transfer or a corporate action moves are trades. Splits
 // are not rows: a broker that leaves the trades before a split as they
 // were leaves Ghostfolio with the old number of shares.
 //
@@ -250,7 +251,11 @@ func planHistory(held map[string]bool, rows []store.SinkRow, combine bool) plan 
 			// carries the cost across, or at no cost. One without a
 			// quantity changes nothing here: the trades already add up.
 			qty, ok := num(r.Quantity)
-			if !ok || qty.IsZero() || r.Instrument == "" {
+			if !ok || qty.IsZero() {
+				continue
+			}
+			if r.Instrument == "" {
+				p.skipped["corporate action without instrument"]++
 				continue
 			}
 			typ := model.Buy
@@ -261,6 +266,21 @@ func planHistory(held map[string]bool, rows []store.SinkRow, combine bool) plan 
 			g := p.get(key(r), r, typ)
 			g.Quantity = g.Quantity.Add(qty.Abs())
 			g.money = g.money.Add(qty.Abs().Mul(price.Abs()))
+		case model.Transfer:
+			// Shares moved into or out of the account are bought or sold
+			// at what they were moved at. Money moved is in the cash
+			// balance.
+			qty, ok := num(r.Quantity)
+			if !ok || qty.IsZero() || r.Instrument == "" {
+				continue
+			}
+			typ := model.Buy
+			if qty.IsNegative() {
+				typ = model.Sell
+			}
+			g := p.get(key(r), r, typ)
+			g.Quantity = g.Quantity.Add(qty.Abs())
+			g.money = g.money.Add(amount.Abs())
 		default:
 			// In the cash balance, or no money moved.
 		}

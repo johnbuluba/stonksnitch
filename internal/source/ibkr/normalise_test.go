@@ -1,6 +1,7 @@
 package ibkr
 
 import (
+	"github.com/shopspring/decimal"
 	"strings"
 	"testing"
 	"time"
@@ -190,5 +191,35 @@ func TestNormaliseDescribesInstruments(t *testing.T) {
 	}
 	if model.Ticker("brk b") != "BRK.B" || model.Ticker("BRK-B") != "BRK.B" {
 		t.Error("share classes are not spelled alike")
+	}
+}
+
+// A split and a transfer of shares name what they are about, so that the
+// shares they move can be followed; a transfer of shares carries their
+// value, which is money brought into or taken out of the account.
+func TestNormaliseCorporateActionsAndTransfersKeepTheirInstrument(t *testing.T) {
+	with := strings.Replace(fullStatement, `<CorporateActions/><Transfers/>`,
+		`<CorporateActions><CorporateAction accountId="U0000000" assetCategory="STK" symbol="ACME" isin="US0000000001" conid="111" currency="USD" description="ACME SPLIT 4 FOR 1" type="FS" quantity="30" dateTime="20261202;000000" transactionID="7001"/></CorporateActions>`+
+			`<Transfers><Transfer accountId="U0000000" assetCategory="STK" symbol="WIDG" isin="US0000000002" conid="222" currency="USD" description="WIDGET CO" type="ACATS" direction="IN" quantity="5" positionAmount="500" cashTransfer="0" dateTime="20261202;100000" transactionID="7002"/></Transfers>`, 1)
+	recs := normaliseText(t, with)
+	byID := map[string]model.Transaction{}
+	for _, x := range recs.Transactions {
+		byID[x.ExternalID] = x
+	}
+	split, moved := byID["7001"], byID["7002"]
+	if split.Type != model.CorpAction || split.Instrument.Key != "111" || split.Instrument.ISIN != "US0000000001" {
+		t.Errorf("split %+v", split)
+	}
+	decimalIs(t, "split quantity", split.Quantity, "30")
+	if moved.Type != model.Transfer || moved.Instrument.Key != "222" {
+		t.Errorf("transfer %+v", moved)
+	}
+	decimalIs(t, "transfer amount", moved.Amount, "500")
+}
+
+func decimalIs(t *testing.T, what string, d decimal.NullDecimal, want string) {
+	t.Helper()
+	if !d.Valid || d.Decimal.String() != want {
+		t.Errorf("%s = %v (valid %v), want %s", what, d.Decimal, d.Valid, want)
 	}
 }

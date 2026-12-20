@@ -415,6 +415,21 @@ func otherMovement(account, kind string, r element, fallback time.Time, recs *mo
 			return err
 		}
 	}
+	// Shares moved in or out are worth what they were moved at: money
+	// brought into the account or taken out of it, like a deposit.
+	if kind == model.Transfer && (!amount.Valid || amount.Decimal.IsZero()) {
+		worth, err := nullNum(r, "positionAmount")
+		if err != nil {
+			return err
+		}
+		if worth.Valid && !worth.Decimal.IsZero() {
+			worth.Decimal = worth.Decimal.Abs()
+			if strings.EqualFold(r.attr("direction"), "OUT") {
+				worth.Decimal = worth.Decimal.Neg()
+			}
+			amount = worth
+		}
+	}
 	id := r.attr("transactionID")
 	if id == "" {
 		id = strings.ToLower(r.XMLName.Local) + ":" + stamp + ":" + r.attr("symbol") + ":" + r.attr("quantity")
@@ -423,6 +438,7 @@ func otherMovement(account, kind string, r element, fallback time.Time, recs *mo
 		Account: account, ExternalID: id, Time: when, Type: kind, BrokerType: r.attr("type"),
 		AssetClass: assetClass(r.attr("assetCategory"), r.attr("subCategory")), Symbol: r.attr("symbol"), ISIN: r.attr("isin"),
 		Name: r.attr("description"), Quantity: quantity, Currency: r.attr("currency"), Amount: amount,
+		Instrument: instrumentOf(r),
 	})
 	return nil
 }

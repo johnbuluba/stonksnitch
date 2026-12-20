@@ -320,3 +320,32 @@ func TestPlanSendsSharesACorporateActionMovesAsTrades(t *testing.T) {
 		}
 	}
 }
+
+// Shares moved into or out of the account are trades at what they were
+// moved at, or Ghostfolio would hold what the history never bought.
+func TestPlanSendsSharesATransferMovesAsTrades(t *testing.T) {
+	in := row("1", "2025-03-03T10:00:00Z", "TRANSFER", "STOCK", "US1", "5", "", "USD", "500")
+	out := row("2", "2025-04-03T10:00:00Z", "TRANSFER", "STOCK", "US1", "-2", "", "USD", "-210")
+	cash := row("3", "2025-05-03T10:00:00Z", "TRANSFER", "CASH", "", "", "", "USD", "100")
+	p := planHistory(nil, []store.SinkRow{in, out, cash}, false)
+	got := byKey(p)
+	if b := got["a:1"]; b.Type != "BUY" || b.Quantity.String() != "5" || b.UnitPrice.String() != "100" {
+		t.Errorf("shares in %+v", b)
+	}
+	if s := got["a:2"]; s.Type != "SELL" || s.Quantity.String() != "2" || s.UnitPrice.String() != "105" {
+		t.Errorf("shares out %+v", s)
+	}
+	if len(p.Activities) != 2 {
+		t.Errorf("%d activities: money moved is in the cash balance, not an activity", len(p.Activities))
+	}
+}
+
+// A corporate action that moves shares of an unknown instrument cannot be
+// followed: it is counted as left out, not dropped unseen.
+func TestPlanCountsACorporateActionWithoutInstrument(t *testing.T) {
+	bare := row("1", "2025-01-02T00:00:00Z", "CORP_ACTION", "STOCK", "", "30", "", "USD", "")
+	p := planHistory(nil, []store.SinkRow{bare}, false)
+	if len(p.Activities) != 0 || p.Skipped["corporate action without instrument"] != 1 {
+		t.Errorf("activities %d, skipped %v", len(p.Activities), p.Skipped)
+	}
+}
