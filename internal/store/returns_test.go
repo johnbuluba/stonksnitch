@@ -150,3 +150,37 @@ func TestConnectionValuesSumTheLatestOfEachAccount(t *testing.T) {
 		t.Errorf("c: %+v (%s)", c, str(c.ValueBase))
 	}
 }
+
+// Deposits that come from a file cover the file's period only: money paid
+// in since would count as gain, which the figures must say.
+func TestReturnsSayWhenDepositsAreKnownOnlyToAStatement(t *testing.T) {
+	s := testStore(t)
+	end := date(2026, 1, 2)
+	statement := doc("c", "statement", []byte("statement"))
+	statementEnd := date(2025, 12, 1)
+	statement.PeriodEnd = &statementEnd
+	id, _, err := s.AddRaw(ctx, startRun(t, s, "c"), statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyRecords(ctx, "c", id, 1, model.Records{Transactions: []model.Transaction{
+		{Account: "a", ExternalID: "1", Time: at(2025, 1, 2), Type: model.Deposit, Currency: "EUR", Amount: ndec("1000"), Supplementary: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "value"), 1, model.Records{Totals: []model.Total{
+		{Account: "a", Date: end, Currency: "EUR", Broker: ndec("1100"), Source: model.FromSnapshot}}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.Returns(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%d rows, %v: %+v", len(rows), err, rows)
+	}
+	total, a := rows[0], rows[1]
+	if str(a.GainBase) != "100.00" || !strings.Contains(a.Note, "known up to 2025-12-01") {
+		t.Errorf("a: gain %s, note %q", str(a.GainBase), a.Note)
+	}
+	if !strings.Contains(total.Note, "c/a") || !strings.Contains(total.Note, "2025-12-01") {
+		t.Errorf("total note %q", total.Note)
+	}
+}

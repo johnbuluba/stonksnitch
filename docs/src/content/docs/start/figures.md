@@ -97,6 +97,11 @@ value and a note instead. For Interactive Brokers, set
 [`opened_on`](/stonksnitch/brokers/interactive-brokers/) to read the whole history.
 The total covers only the accounts with figures and names the ones it leaves out.
 
+Where deposits come from a file, as eToro's come from its account statement, they are
+known only up to the end of the latest file. When the value is newer than that, the
+account's figures carry a note: money paid in since then counts as gain until a newer
+statement is imported. The total names those accounts too.
+
 A yearly rate from a few months says little, so `annual_return` is empty until a year
 has passed since the first deposit.
 
@@ -106,11 +111,10 @@ Trades, currency conversions, deposits, withdrawals, dividends, withholding tax 
 fees. A fee is always a positive cost.
 
 :::caution[Do not add transactions up across brokers]
-Each broker's own notion of an amount is kept. For Interactive Brokers and Freedom24
-the amount of a trade is the price paid or received **without** the commission (which
-is in `fee`). For eToro the amount of a closing trade is what came back, the result
-included. For Trading 212 it is what the trade moved in the account, **with** the fees
-(which are also shown in `fee`). An eToro deposit, withdrawal or transfer carries its
+Each broker's own notion of an amount is kept. For Interactive Brokers, Freedom24 and
+Trading 212 the amount of a trade is the price paid or received **without** the
+commission or fees (which are in `fee`). For eToro the amount of a closing trade is what
+came back, the result included. An eToro deposit, withdrawal or transfer carries its
 currency conversion fee in `fee`, **outside** the amount, and an eToro dividend is
 before tax, with the tax withheld as its own `WHT` row.
 :::

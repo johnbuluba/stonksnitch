@@ -50,6 +50,20 @@ type returnAccount struct {
 	asOf                time.Time
 	value               *decimal.Decimal
 	hasValue            bool
+	// flowsKnownTo is the last day the deposits and withdrawals are known
+	// for, when they come from files that cover a period (a statement);
+	// zero when the broker reports them as they happen.
+	flowsKnownTo time.Time
+}
+
+// flowsUnknownSince says, for an account whose deposits come from a file
+// older than its value, that money paid in since counts as gain.
+func (a *returnAccount) flowsUnknownSince() string {
+	if a.flowsKnownTo.IsZero() || !a.flowsKnownTo.Before(a.asOf) {
+		return ""
+	}
+	return "Deposits and withdrawals are known up to " + a.flowsKnownTo.Format(time.DateOnly) +
+		", the end of the latest file they come from: any since count as gain until a newer one is imported."
 }
 
 func (a *returnAccount) name() string { return a.connection + "/" + a.account }
@@ -128,6 +142,29 @@ func (s *Store) Returns(ctx context.Context) ([]ReturnRow, error) {
 		a.hasTransactions, a.opensWithMoney = true, f.PaidIn
 	}
 
+	// Deposits read from files are known as far as the latest file of that
+	// kind reaches; one from a broker's live answers is known to date.
+	var known []struct {
+		Connection string     `bun:"connection"`
+		Account    string     `bun:"account_id"`
+		Live       bool       `bun:"live"`
+		To         *time.Time `bun:"known_to"`
+	}
+	err = s.db.NewRaw(`SELECT x.connection, x.account_id, bool_or(r.period_end IS NULL) AS live,
+			max((SELECT max(r2.period_end) FROM raw_documents r2
+				WHERE r2.connection = r.connection AND r2.endpoint = r.endpoint)) AS known_to
+		FROM transactions x JOIN raw_documents r ON r.id = x.raw_id
+		WHERE x.type IN (?) AND x.connection IN `+configured+`
+		GROUP BY 1, 2`, bun.List(flowTypes)).Scan(ctx, &known)
+	if err != nil {
+		return nil, fmt.Errorf("store: returns: flows known to: %w", err)
+	}
+	for _, k := range known {
+		if !k.Live && k.To != nil {
+			get(k.Connection, k.Account).flowsKnownTo = k.To.UTC()
+		}
+	}
+
 	// The latest day's value; an account not priced that day has none.
 	var values []struct {
 		Connection string    `bun:"connection"`
@@ -162,6 +199,7 @@ func (s *Store) Returns(ctx context.Context) ([]ReturnRow, error) {
 		since, asOf                time.Time
 		left                       []string
 		counted                    int
+		unknownSince               []string
 	)
 	for _, a := range list {
 		row, ok := a.row()
@@ -171,6 +209,9 @@ func (s *Store) Returns(ctx context.Context) ([]ReturnRow, error) {
 			continue
 		}
 		counted++
+		if a.flowsUnknownSince() != "" {
+			unknownSince = append(unknownSince, a.name()+" after "+a.flowsKnownTo.Format(time.DateOnly))
+		}
 		total = append(total, a.flows...)
 		total = append(total, returns.Flow{Day: a.asOf, Amount: a.value.InexactFloat64()})
 		invested, withdrawn, value = invested.Add(a.invested), withdrawn.Add(a.withdrawn), value.Add(*a.value)
@@ -188,6 +229,9 @@ func (s *Store) Returns(ctx context.Context) ([]ReturnRow, error) {
 	t := figures(since, asOf, invested, withdrawn, value, total)
 	if len(left) > 0 {
 		t.Note = strings.TrimSpace(t.Note + " Leaves out " + strings.Join(left, ", ") + ".")
+	}
+	if len(unknownSince) > 0 {
+		t.Note = strings.TrimSpace(t.Note + " Deposits are not known for " + strings.Join(unknownSince, ", ") + ": any made since count as gain.")
 	}
 	// The total comes first, as in the other endpoints.
 	return append([]ReturnRow{t}, rows...), nil
@@ -224,6 +268,9 @@ func (a *returnAccount) row() (ReturnRow, bool) {
 	flows := append(append([]returns.Flow{}, a.flows...), returns.Flow{Day: a.asOf, Amount: a.value.InexactFloat64()})
 	f := figures(a.since, a.asOf, a.invested, a.withdrawn, *a.value, flows)
 	f.Connection, f.Account = a.connection, a.account
+	if note := a.flowsUnknownSince(); note != "" {
+		f.Note = strings.TrimSpace(f.Note + " " + note)
+	}
 	return f, true
 }
 
