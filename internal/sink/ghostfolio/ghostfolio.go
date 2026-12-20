@@ -220,8 +220,11 @@ type account struct {
 }
 
 // account finds the account an account mapping goes to, by id or else by
-// name, and makes it when there is none of that name.
-func (c *client) account(ctx context.Context, accounts []account, to, currency string) (account, error) {
+// name, and makes it when there is none of that name. A new account starts
+// with the connection's cash: Ghostfolio dates that balance today, and shows
+// the latest one, so a balance for an earlier snapshot day would not show
+// until the snapshots catch up.
+func (c *client) account(ctx context.Context, accounts []account, to, currency string, cash *string) (account, error) {
 	var found []account
 	for _, a := range accounts {
 		if a.ID == to {
@@ -235,16 +238,19 @@ func (c *client) account(ctx context.Context, accounts []account, to, currency s
 	case 1:
 		return found[0], nil
 	case 0:
+		balance := json.Number("0")
+		if cash != nil {
+			balance = json.Number(*cash)
+		}
 		var made account
 		err := c.do(ctx, http.MethodPost, "/api/v1/accounts",
-			map[string]any{"name": to, "currency": currency, "balance": 0, "platformId": nil}, &made)
+			map[string]any{"name": to, "currency": currency, "balance": balance, "platformId": nil}, &made)
 		return made, err
 	default:
 		return account{}, fmt.Errorf("%d accounts are called %q: use the account's id", len(found), to)
 	}
 }
 
-// activities lists an account's activities, oldest first.
 // listed is an activity as the list returns it. Only the id and the comment
 // are read: the comment carries the hash of everything else, and the list
 // shapes other fields (tags, the instrument) differently from the import.
@@ -253,6 +259,7 @@ type listed struct {
 	Comment string `json:"comment"`
 }
 
+// activities lists an account's activities, oldest first.
 func (c *client) activities(ctx context.Context, accountID string) ([]listed, error) {
 	var all []listed
 	for skip := 0; ; {
@@ -308,7 +315,7 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 	if err != nil {
 		return res, err
 	}
-	acct, err := c.account(ctx, accounts, a.To, cfg.BaseCurrency)
+	acct, err := c.account(ctx, accounts, a.To, cfg.BaseCurrency, h.Cash)
 	if err != nil {
 		return res, err
 	}

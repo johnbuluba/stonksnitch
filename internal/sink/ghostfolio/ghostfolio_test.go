@@ -24,11 +24,13 @@ type fakeGhostfolio struct {
 	accounts   []account
 	activities []activity
 	profiles   map[string]assetProfile
-	balances   map[string]string
-	imports    int
-	deletes    int
-	lookups    map[string][]lookupItem
-	next       int
+	// balances are per account and day, as Ghostfolio keeps them; the
+	// account shows the latest.
+	balances map[string]map[string]string
+	imports  int
+	deletes  int
+	lookups  map[string][]lookupItem
+	next     int
 	// failReads is how many reads of the accounts answer 500 first, as
 	// Ghostfolio does when its portfolio calculation stalls.
 	failReads int
@@ -36,10 +38,19 @@ type fakeGhostfolio struct {
 }
 
 func newFake() *fakeGhostfolio {
-	return &fakeGhostfolio{profiles: map[string]assetProfile{}, balances: map[string]string{}, lookups: map[string][]lookupItem{}}
+	return &fakeGhostfolio{profiles: map[string]assetProfile{}, balances: map[string]map[string]string{}, lookups: map[string][]lookupItem{}}
 }
 
 func (f *fakeGhostfolio) id() string { f.next++; return "id-" + strconv.Itoa(f.next) }
+
+// balance is what Ghostfolio shows as an account's balance: its latest.
+func (f *fakeGhostfolio) balance(id string) string {
+	day := ""
+	for d := range f.balances[id] {
+		day = max(day, d)
+	}
+	return f.balances[id][day]
+}
 
 func (f *fakeGhostfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
@@ -69,10 +80,16 @@ func (f *fakeGhostfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(map[string]any{"accounts": f.accounts})
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/accounts":
-		var a account
-		_ = json.NewDecoder(r.Body).Decode(&a)
+		var body struct {
+			account
+			Balance json.Number `json:"balance"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		a := body.account
 		a.ID = f.id()
 		f.accounts = append(f.accounts, a)
+		// Ghostfolio dates the balance an account is made with today.
+		f.balances[a.ID] = map[string]string{time.Now().UTC().Format("2006-01-02"): body.Balance.String()}
 		reply(a)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/balances"):
 		var b struct {
@@ -80,7 +97,11 @@ func (f *fakeGhostfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Date    string      `json:"date"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&b)
-		f.balances[strings.Split(r.URL.Path, "/")[4]] = b.Date[:10] + "=" + b.Balance.String()
+		id := strings.Split(r.URL.Path, "/")[4]
+		if f.balances[id] == nil {
+			f.balances[id] = map[string]string{}
+		}
+		f.balances[id][b.Date[:10]] = b.Balance.String()
 		reply(map[string]any{})
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/activities":
 		q := r.URL.Query()
@@ -215,7 +236,9 @@ func TestFirstRunCopiesTheHistory(t *testing.T) {
 	if fee := byType["FEE:USD"]; fee.DataSource != "MANUAL" || f.profiles[fee.Symbol].Name != "etoro: fees and interest" {
 		t.Errorf("fee %+v", fee)
 	}
-	if f.balances[f.accounts[0].ID] != "2025-03-05=12.50" {
+	// The snapshot day is in the past, so the balance the account was made
+	// with, dated today, is the one Ghostfolio shows: it must be the cash.
+	if id := f.accounts[0].ID; f.balances[id]["2025-03-05"] != "12.50" || f.balance(id) != "12.50" {
 		t.Errorf("balances %v", f.balances)
 	}
 }
