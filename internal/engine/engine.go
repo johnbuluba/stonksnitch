@@ -109,6 +109,9 @@ type Engine struct {
 	// the API, so that shutdown can wait for them.
 	background sync.WaitGroup
 
+	// slots limits how many syncs run at once; nil for no limit.
+	slots chan struct{}
+
 	// Replaced in tests.
 	now   func() time.Time
 	ticks <-chan time.Time
@@ -241,22 +244,44 @@ func (e *Engine) Sync(ctx context.Context, name string) error {
 	if !c.claim() {
 		return fmt.Errorf("%w: %s", ErrAlreadyRunning, name)
 	}
-	defer c.release()
-	return e.syncClaimed(ctx, c)
+	after, err := e.syncClaimed(ctx, c)
+	c.release()
+	after()
+	return err
+}
+
+// SetConcurrency limits how many syncs run at once; the others wait their
+// turn. Each running sync holds a database connection for its lock, so the
+// limit must leave the pool room for the queries. Call it before Start.
+func (e *Engine) SetConcurrency(n int) {
+	if n > 0 {
+		e.slots = make(chan struct{}, n)
+	}
 }
 
 // syncClaimed syncs a connection this process has claimed. The claim covers
 // this process; the database lock covers another one, such as
-// `stonksnitch sync` run by hand beside the service.
-func (e *Engine) syncClaimed(ctx context.Context, c *connection) error {
+// `stonksnitch sync` run by hand beside the service. It returns what is to
+// run once the caller has released the claim: telling the hooks, which go
+// on to read what the sync stored and must not hold the lock meanwhile.
+func (e *Engine) syncClaimed(ctx context.Context, c *connection) (after func(), err error) {
 	name := c.cfg.Name
+	nothing := func() {}
+	if e.slots != nil {
+		select {
+		case e.slots <- struct{}{}:
+			defer func() { <-e.slots }()
+		case <-ctx.Done():
+			return nothing, ctx.Err()
+		}
+	}
 	unlock, ok, err := e.db.LockConnection(ctx, name)
 	if err != nil {
 		e.log.Error("sync could not start", "connection", name, "err", e.redact.Error(err))
-		return e.redact.Error(err)
+		return nothing, e.redact.Error(err)
 	}
 	if !ok {
-		return fmt.Errorf("%w (in another process): %s", ErrAlreadyRunning, name)
+		return nothing, fmt.Errorf("%w (in another process): %s", ErrAlreadyRunning, name)
 	}
 	defer unlock()
 	return e.run(ctx, c)
@@ -278,8 +303,10 @@ func (e *Engine) SyncInBackground(ctx context.Context, name string) {
 	e.background.Add(1)
 	go func() {
 		defer e.background.Done()
-		defer c.release()
-		if err := e.syncClaimed(ctx, c); errors.Is(err, ErrAlreadyRunning) {
+		after, err := e.syncClaimed(ctx, c)
+		c.release()
+		after()
+		if errors.Is(err, ErrAlreadyRunning) {
 			e.log.Info("sync skipped: one is already running in another process", "connection", name)
 		}
 	}()
@@ -370,7 +397,9 @@ func (r *rawStore) EarliestStart(ctx context.Context, endpoint string) (time.Tim
 	return *day, true, nil
 }
 
-func (e *Engine) run(ctx context.Context, c *connection) error {
+// run syncs a connection; after tells the hooks how it went.
+func (e *Engine) run(ctx context.Context, c *connection) (after func(), err error) {
+	after = func() {}
 	name, kind := c.cfg.Name, c.cfg.Kind
 	ctx = logging.Into(ctx, e.log.With("connection", name, "kind", kind))
 	// What is recorded about a run must be recorded even when the run
@@ -380,7 +409,7 @@ func (e *Engine) run(ctx context.Context, c *connection) error {
 	lastOK, err := e.db.LastOK(ctx, name)
 	if err != nil {
 		logging.From(ctx).Error("sync could not start", "err", e.redact.Error(err))
-		return e.redact.Error(err)
+		return after, e.redact.Error(err)
 	}
 	var since time.Time
 	if lastOK != nil {
@@ -389,7 +418,7 @@ func (e *Engine) run(ctx context.Context, c *connection) error {
 	runID, err := e.db.StartRun(ctx, name, fingerprint(c.cfg))
 	if err != nil {
 		logging.From(ctx).Error("sync could not start", "err", e.redact.Error(err))
-		return e.redact.Error(err)
+		return after, e.redact.Error(err)
 	}
 	ctx = logging.With(ctx, "run_id", runID)
 	log := logging.From(ctx)
@@ -429,9 +458,10 @@ func (e *Engine) run(ctx context.Context, c *connection) error {
 			"duration", d.Round(time.Millisecond).String())
 	}
 	if hook := e.currentHooks().RunFinished; hook != nil {
-		hook(name, kind, err == nil, class, d, st.added)
+		ok, added := err == nil, st.added
+		after = func() { hook(name, kind, ok, class, d, added) }
 	}
-	return err
+	return after, err
 }
 
 // collect calls the source and turns a panic into an error.

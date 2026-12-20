@@ -30,7 +30,7 @@ What each level shows is under [Logging](/stonksnitch/operations/logging/).
 | `database.connect_wait` | `1m` | how long to keep trying while the database is not up at start |
 | `database.slow_query` | `500ms` | statements slower than this are logged as warnings |
 | `database.read_role` | — | an existing database role that is given read access to the normalised data at start, for a dashboard. It never gets access to the stored broker answers. See [Grafana](/stonksnitch/using/grafana/). |
-| `database.max_open_conns` | `10` | most connections to the database at once |
+| `database.max_open_conns` | `10` | most connections to the database at once, at least 4. A running sync holds one for its lock, so syncs that are due together run (this − 2) ÷ 2 at a time: 4 with the default |
 | `database.max_idle_conns` | `2` | connections kept open while idle |
 | `database.conn_max_lifetime` | `30m` | a connection is replaced after this long |
 

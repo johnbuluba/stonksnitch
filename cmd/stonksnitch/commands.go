@@ -146,7 +146,9 @@ func (a *app) engine(ctx context.Context) (*store.Store, *engine.Engine, error) 
 	}
 	source.Version = version
 	redact := logging.NewRedactor(a.cfg.SecretValues()...)
-	return st, engine.New(st, a.cfg.Connections, redact, a.log), nil
+	eng := engine.New(st, a.cfg.Connections, redact, a.log)
+	eng.SetConcurrency(config.SyncsAtOnce(a.cfg.Database.MaxOpenConns))
+	return st, eng, nil
 }
 
 // shutdownLimit is how long running requests get to finish on SIGTERM.

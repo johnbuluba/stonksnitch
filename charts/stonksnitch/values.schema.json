@@ -65,7 +65,7 @@
           "description": "Database settings. The URL comes from STONKSNITCH_DATABASE__URL in existingSecret, not from here.",
           "additionalProperties": false,
           "properties": {
-            "max_open_conns": { "type": "integer", "minimum": 1 },
+            "max_open_conns": { "type": "integer", "minimum": 4 },
             "max_idle_conns": { "type": "integer", "minimum": 0 },
             "conn_max_lifetime": { "$ref": "#/definitions/duration" },
             "connect_wait": { "$ref": "#/definitions/duration" },

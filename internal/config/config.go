@@ -323,6 +323,15 @@ var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
+// MinOpenConns is the smallest database pool that holds one sync's lock,
+// the reading after it and a query besides.
+const MinOpenConns = 4
+
+// SyncsAtOnce is how many syncs may run at once with a pool of n
+// connections: each holds one for its lock, and the rest must leave room
+// for the queries, the reading after a sync and the API.
+func SyncsAtOnce(n int) int { return max(1, (n-2)/2) }
+
 func (c *Config) validate() error {
 	var errs []error
 	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -332,6 +341,9 @@ func (c *Config) validate() error {
 	}
 	if !currencyCode.MatchString(c.BaseCurrency) {
 		add("base_currency: %q is not a three-letter currency code such as EUR", c.BaseCurrency)
+	}
+	if c.Database.MaxOpenConns < MinOpenConns {
+		add("database.max_open_conns: %d is too few; at least %d (a running sync holds one for its lock)", c.Database.MaxOpenConns, MinOpenConns)
 	}
 	if c.Database.URL == "" {
 		add("database.url: required (set %sDATABASE__URL)", EnvPrefix)

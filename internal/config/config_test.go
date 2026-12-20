@@ -307,3 +307,15 @@ sinks:
 		}
 	}
 }
+
+// Each running sync holds a database connection for its lock; a pool too
+// small for a sync, the reading after it and a query would stall.
+func TestThePoolMustHoldASyncAndItsQueries(t *testing.T) {
+	if _, err := load(t, "database: {max_open_conns: 3}\n", "STONKSNITCH_DATABASE__URL=postgres://u:p@h/d"); err == nil ||
+		!strings.Contains(err.Error(), "database.max_open_conns") {
+		t.Errorf("3 connections: %v", err)
+	}
+	if _, err := load(t, "database: {max_open_conns: 4}\n", "STONKSNITCH_DATABASE__URL=postgres://u:p@h/d"); err != nil {
+		t.Errorf("4 connections: %v", err)
+	}
+}

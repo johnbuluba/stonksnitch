@@ -654,3 +654,66 @@ func TestImportStoresAFileAndHasItRead(t *testing.T) {
 		t.Error("the engine does not come to rest after imports")
 	}
 }
+
+// What follows a sync (reading what it stored) runs once the sync has let
+// go of its lock and its claim: holding them would pin a database
+// connection each and keep the connection showing as syncing.
+func TestWhatFollowsASyncRunsOutsideItsLock(t *testing.T) {
+	h := newHarness(t, conn("a"))
+	onCollect(t, "a", func(context.Context, source.Connection, time.Time, source.RawStore) error { return nil })
+	var lockedAfter, claimedAfter bool
+	h.eng.SetHooks(Hooks{RunFinished: func(name, _ string, _ bool, _ string, _ time.Duration, _ int) {
+		h.db.mu.Lock()
+		lockedAfter = h.db.locked[name]
+		h.db.mu.Unlock()
+		c := h.eng.byName[name]
+		claimedAfter = !c.claim()
+		if !claimedAfter {
+			c.release()
+		}
+	}})
+	if err := h.eng.Sync(bg, "a"); err != nil {
+		t.Fatal(err)
+	}
+	h.eng.SyncInBackground(bg, "a")
+	h.eng.Wait(5 * time.Second)
+	if lockedAfter || claimedAfter {
+		t.Errorf("after the sync: still locked %v, still claimed %v", lockedAfter, claimedAfter)
+	}
+}
+
+// Each running sync holds a database connection for its lock: only so
+// many run at once, the rest wait their turn.
+func TestOnlySoManySyncsRunAtOnce(t *testing.T) {
+	names := []string{"a", "b", "c", "d"}
+	var cs []config.Connection
+	for _, n := range names {
+		cs = append(cs, conn(n))
+	}
+	h := newHarness(t, cs...)
+	h.eng.SetConcurrency(2)
+	var mu sync.Mutex
+	running, most := 0, 0
+	for _, n := range names {
+		onCollect(t, n, func(context.Context, source.Connection, time.Time, source.RawStore) error {
+			mu.Lock()
+			running++
+			most = max(most, running)
+			mu.Unlock()
+			time.Sleep(30 * time.Millisecond)
+			mu.Lock()
+			running--
+			mu.Unlock()
+			return nil
+		})
+	}
+	for _, n := range names {
+		h.eng.SyncInBackground(bg, n)
+	}
+	if !h.eng.Wait(5 * time.Second) {
+		t.Fatal("the syncs did not end")
+	}
+	if most != 2 || len(h.db.finished) != 4 {
+		t.Errorf("at most %d at once, %d finished; want 2 and 4", most, len(h.db.finished))
+	}
+}
