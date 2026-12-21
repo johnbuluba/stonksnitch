@@ -1,0 +1,405 @@
+package wealthfolio
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/johnbuluba/stonksnitch/internal/model"
+	"github.com/johnbuluba/stonksnitch/internal/sink"
+	"github.com/johnbuluba/stonksnitch/internal/store"
+)
+
+// stored is an activity as the fake keeps it.
+type stored struct {
+	importRow
+	ID string
+}
+
+// fakeWealthfolio is an in-memory Wealthfolio with the endpoints the sink
+// uses.
+type fakeWealthfolio struct {
+	mu         sync.Mutex
+	accounts   []account
+	activities []stored
+	sessions   map[string]bool
+	logins     int
+	next       int
+	// lookups answers the instrument look-up, by symbol.
+	lookups map[string]string
+	quotes  int
+	// expireIn ends every session after that many more requests, as an
+	// hour does in the middle of a long copy.
+	expireIn int
+	// deletes counts the requests that removed activities; vanish is
+	// removed by Wealthfolio itself right after the next search, as one side
+	// of an exchange goes with the other.
+	deletes int
+	vanish  string
+}
+
+func newFake() *fakeWealthfolio {
+	return &fakeWealthfolio{sessions: map[string]bool{}, lookups: map[string]string{}}
+}
+
+func (f *fakeWealthfolio) id() string { f.next++; return "id-" + strconv.Itoa(f.next) }
+
+func (f *fakeWealthfolio) has(id string) bool {
+	for _, a := range f.activities {
+		if a.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeWealthfolio) remove(id string) bool {
+	for i, a := range f.activities {
+		if a.ID == id {
+			f.activities = append(f.activities[:i], f.activities[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeWealthfolio) of(accountID string) []stored {
+	var out []stored
+	for _, a := range f.activities {
+		if a.AccountID == accountID {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (f *fakeWealthfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+	if r.URL.Path == "/api/v1/auth/login" {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["password"] != "secret" {
+			http.Error(w, `{"code":"INVALID_CREDENTIALS"}`, http.StatusUnauthorized)
+			return
+		}
+		f.logins++
+		token := "jwt-" + strconv.Itoa(f.logins)
+		f.sessions[token] = true
+		http.SetCookie(w, &http.Cookie{Name: "wf_session", Value: token, Path: "/api", HttpOnly: true})
+		reply(map[string]any{"authenticated": true, "expiresIn": 3600})
+		return
+	}
+	if f.expireIn > 0 {
+		if f.expireIn--; f.expireIn == 0 {
+			f.sessions = map[string]bool{}
+		}
+	}
+	if !f.sessions[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")] {
+		http.Error(w, `{"code":"UNAUTHORIZED"}`, http.StatusUnauthorized)
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts":
+		reply(f.accounts)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/accounts":
+		var a account
+		_ = json.NewDecoder(r.Body).Decode(&a)
+		a.ID = f.id()
+		f.accounts = append(f.accounts, a)
+		reply(a)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/activities/search":
+		var body struct {
+			Page     int    `json:"page"`
+			PageSize int    `json:"pageSize"`
+			Account  string `json:"accountIdFilter"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		of := f.of(body.Account)
+		page := of[min(body.Page*body.PageSize, len(of)):min((body.Page+1)*body.PageSize, len(of))]
+		data := make([]listed, 0, len(page))
+		for _, a := range page {
+			mode := ""
+			if a.AssetID != "" {
+				mode = "MARKET"
+				if strings.HasPrefix(a.AssetID, "manual:") {
+					mode = "MANUAL"
+				}
+			}
+			data = append(data, listed{ID: a.ID, Comment: a.Comment, AssetID: a.AssetID, AssetPricingMode: mode, SourceRecordID: a.SourceRecordID})
+		}
+		reply(map[string]any{"data": data, "meta": map[string]int{"totalRowCount": len(of)}})
+		if f.vanish != "" {
+			f.remove(f.vanish)
+			f.vanish = ""
+		}
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/activities/import/assets/preview":
+		var body struct {
+			Candidates []struct {
+				Key    string `json:"key"`
+				Symbol string `json:"symbol"`
+			} `json:"candidates"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		var out []map[string]any
+		for _, c := range body.Candidates {
+			if mic, ok := f.lookups[c.Symbol]; ok {
+				out = append(out, map[string]any{"key": c.Key, "status": "AUTO_RESOLVED_NEW_ASSET",
+					"draft": map[string]string{"instrumentSymbol": c.Symbol, "instrumentExchangeMic": mic, "quoteCcy": "USD", "instrumentType": "EQUITY"}})
+			} else {
+				out = append(out, map[string]any{"key": c.Key, "status": "NEEDS_FIXING"})
+			}
+		}
+		reply(out)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/activities/import":
+		var body struct {
+			Activities []importRow `json:"activities"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		seen := map[string]bool{}
+		for _, a := range f.activities {
+			seen[a.AccountID+"|"+a.SourceRecordID] = true
+		}
+		imported, dup := 0, 0
+		for _, a := range body.Activities {
+			if a.SourceRecordID != "" && seen[a.AccountID+"|"+a.SourceRecordID] {
+				dup++
+				continue
+			}
+			s := stored{importRow: a, ID: f.id()}
+			if a.AssetID == "" && a.Symbol != "" {
+				// The import makes the asset: by hand or from the market.
+				s.AssetID = "asset:" + a.Symbol
+				if a.QuoteMode == "MANUAL" {
+					s.AssetID = "manual:" + a.Symbol
+				}
+			}
+			f.activities = append(f.activities, s)
+			imported++
+		}
+		reply(map[string]any{"summary": map[string]any{"total": len(body.Activities), "imported": imported,
+			"skipped": dup, "duplicates": dup, "success": true}})
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/activities/"):
+		f.deletes++
+		if !f.remove(strings.TrimPrefix(r.URL.Path, "/api/v1/activities/")) {
+			http.Error(w, `{"code":"NOT_FOUND"}`, http.StatusNotFound)
+			return
+		}
+		reply(map[string]any{})
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/activities/bulk":
+		var body struct {
+			DeleteIDs []string `json:"deleteIds"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.deletes++
+		// All or nothing, as Wealthfolio's bulk change is.
+		for _, id := range body.DeleteIDs {
+			if !f.has(id) {
+				reply(map[string]any{"errors": []map[string]string{{"id": id, "action": "delete", "message": "Activity not found"}}})
+				return
+			}
+		}
+		for _, id := range body.DeleteIDs {
+			f.remove(id)
+		}
+		reply(map[string]any{"deleted": body.DeleteIDs, "errors": []any{}})
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/market-data/quotes/import":
+		var body struct {
+			Quotes []map[string]string `json:"quotes"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.quotes += len(body.Quotes)
+		reply(body.Quotes)
+	default:
+		http.Error(w, "no route "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+	}
+}
+
+// history is a fake sink.History.
+type history struct {
+	h          map[string]store.SinkHistory
+	rebuilding bool
+}
+
+func (h *history) SinkHistory(_ context.Context, connection string) (store.SinkHistory, error) {
+	return h.h[connection], nil
+}
+func (h *history) Rebuilding(context.Context) (bool, error) { return h.rebuilding, nil }
+
+func cfgFor(url string) sink.Config {
+	return sink.Config{Name: "wf", BaseCurrency: "EUR", Settings: map[string]string{"url": url}, Secrets: map[string]string{"password": "secret"}}
+}
+
+func sample() store.SinkHistory {
+	dep := row("p1", model.Deposit)
+	dep.Amount = s("1000")
+	b := onACME(row("b1", model.Buy), model.Stock)
+	b.Quantity, b.Amount = s("4"), s("-100")
+	o := onACME(row("b2", model.Buy), model.Stock)
+	o.Instrument, o.ISIN, o.Ticker = "XX0000000002", "XX0000000002", "OBSC"
+	o.Quantity, o.Amount = s("1"), s("-10")
+	return store.SinkHistory{Rows: []store.SinkRow{dep, b, o}, Prices: []store.SinkPrice{
+		{Instrument: "XX0000000002", Day: "2025-03-05", Price: "11", Currency: "USD"},
+		{Instrument: "US0000000001", Day: "2025-03-05", Price: "26", Currency: "USD"}}}
+}
+
+func TestACopyWritesOnlyWhatChanged(t *testing.T) {
+	f := newFake()
+	f.lookups["ACME"] = "XNYS"
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	h := &history{h: map[string]store.SinkHistory{"broker": sample()}}
+	accounts := []sink.Account{{Connection: "broker", To: "Broker"}}
+
+	res, err := Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), h, accounts)
+	if err != nil || res.Written != 3 {
+		t.Fatalf("first run: %+v, %v", res, err)
+	}
+	acct := f.accounts[0].ID
+	rows := f.of(acct)
+	bySource := map[string]stored{}
+	for _, r := range rows {
+		bySource[r.SourceRecordID] = r
+	}
+	if a := bySource["broker:A1:b1"]; a.Symbol != "ACME" || a.ExchangeMic != "XNYS" || a.QuoteMode != "MARKET" {
+		t.Errorf("a listed share: %+v", a)
+	}
+	if a := bySource["broker:A1:b2"]; a.QuoteMode != "MANUAL" || a.Symbol != "OBSC" {
+		t.Errorf("a share the look-up does not find is priced by hand: %+v", a)
+	}
+	if a := bySource["broker:A1:p1"]; a.ActivityType != deposit || a.Amount != "1000" || a.Symbol != "" {
+		t.Errorf("a deposit: %+v", a)
+	}
+	// Only the hand-priced share gets the broker's prices.
+	if f.quotes != 1 {
+		t.Errorf("%d prices written, want 1", f.quotes)
+	}
+
+	// Someone enters an activity by hand; stonksnitch's figures change.
+	f.activities = append(f.activities, stored{ID: "mine", importRow: importRow{AccountID: acct, ActivityType: fee, Comment: "by hand"}})
+	changed := sample()
+	changed.Rows[1].Amount = s("-104")
+	h.h["broker"] = changed
+	f.expireIn = 3 // and the session runs out part way
+	res, err = Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), h, accounts)
+	if err != nil || res.Written != 2 || res.Unchanged != 2 {
+		t.Fatalf("second run: %+v, %v (want the changed buy removed and written again)", res, err)
+	}
+	rows = f.of(acct)
+	if len(rows) != 4 {
+		t.Fatalf("%d activities, want 4: %+v", len(rows), rows)
+	}
+	for _, r := range rows {
+		if r.SourceRecordID == "broker:A1:b1" && (r.Amount != "104" || r.AssetID != "asset:ACME") {
+			t.Errorf("the changed buy: %+v (it keeps the asset it was on)", r)
+		}
+	}
+	if res, err := (Wealthfolio{}).PushHistory(ctx, cfgFor(srv.URL), h, accounts); err != nil || res.Written != 0 {
+		t.Errorf("third run wrote %d: %v", res.Written, err)
+	}
+}
+
+func TestACopyRefusesToRemoveMostOfTheHistory(t *testing.T) {
+	f := newFake()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	var rows []store.SinkRow
+	for i := range 300 {
+		d := row("p"+strconv.Itoa(i), model.Deposit)
+		d.Amount = s("1")
+		rows = append(rows, d)
+	}
+	h := &history{h: map[string]store.SinkHistory{"broker": {Rows: rows}}}
+	accounts := []sink.Account{{Connection: "broker", To: "Broker"}}
+	if _, err := (Wealthfolio{}).PushHistory(ctx, cfgFor(srv.URL), h, accounts); err != nil {
+		t.Fatal(err)
+	}
+	h.h["broker"] = store.SinkHistory{Rows: rows[:50]}
+	_, err := Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), h, accounts)
+	if err == nil || !strings.Contains(err.Error(), "refusing to remove 250 of the 300") {
+		t.Errorf("err %v", err)
+	}
+	if n := len(f.of(f.accounts[0].ID)); n != 300 {
+		t.Errorf("%d activities left, want all 300", n)
+	}
+	// Nor anything while the figures are being rebuilt.
+	h.h["broker"], h.rebuilding = store.SinkHistory{Rows: rows[1:]}, true
+	if _, err := (Wealthfolio{}).PushHistory(ctx, cfgFor(srv.URL), h, accounts); err == nil {
+		t.Error("removed activities during a rebuild")
+	}
+}
+
+func TestCheckNeedsTheURLAndThePassword(t *testing.T) {
+	if err := (Wealthfolio{}).Check(sink.Config{Settings: map[string]string{"url": "http://wf:8088"}}); err == nil ||
+		!strings.Contains(err.Error(), "secret password") {
+		t.Errorf("no password: %v", err)
+	}
+	if err := (Wealthfolio{}).Check(cfgFor("wealthfolio")); err == nil || !strings.Contains(err.Error(), "is not a URL") {
+		t.Errorf("not a URL: %v", err)
+	}
+	if err := (Wealthfolio{}).Check(cfgFor("http://wf:8088")); err != nil {
+		t.Errorf("good config: %v", err)
+	}
+}
+
+// Many changed activities go in a few requests; when Wealthfolio has
+// already removed one of them, the others are still removed.
+func TestChangedActivitiesAreRemovedInBulk(t *testing.T) {
+	f := newFake()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	var rows []store.SinkRow
+	for i := range 120 {
+		d := row("p"+strconv.Itoa(i), model.Deposit)
+		d.Amount = s("1")
+		rows = append(rows, d)
+	}
+	h := &history{h: map[string]store.SinkHistory{"broker": {Rows: rows}}}
+	accounts := []sink.Account{{Connection: "broker", To: "Broker"}}
+	if _, err := (Wealthfolio{}).PushHistory(ctx, cfgFor(srv.URL), h, accounts); err != nil {
+		t.Fatal(err)
+	}
+	changed := make([]store.SinkRow, len(rows))
+	copy(changed, rows)
+	for i := range 60 {
+		changed[i].Amount = s("2")
+	}
+	h.h["broker"] = store.SinkHistory{Rows: changed}
+	f.deletes, f.vanish = 0, f.of(f.accounts[0].ID)[0].ID
+	res, err := Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), h, accounts)
+	if err != nil || res.Unchanged != 60 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if n := len(f.of(f.accounts[0].ID)); n != 120 {
+		t.Errorf("%d activities, want 120", n)
+	}
+	twos := 0
+	for _, a := range f.of(f.accounts[0].ID) {
+		if a.Amount == "2" {
+			twos++
+		}
+	}
+	if twos != 60 {
+		t.Errorf("%d changed activities written, want 60", twos)
+	}
+	// One failed bulk request, then one at a time: 1 + 59, not 60 from the start.
+	if f.deletes > 61 || f.deletes < 2 {
+		t.Errorf("%d delete requests", f.deletes)
+	}
+	f.deletes = 0
+	for i := range 60 {
+		changed[i].Amount = s("3")
+	}
+	if _, err := (Wealthfolio{}).PushHistory(ctx, cfgFor(srv.URL), h, accounts); err != nil {
+		t.Fatal(err)
+	}
+	if f.deletes != 1 {
+		t.Errorf("%d delete requests for 60 changed activities, want 1", f.deletes)
+	}
+}

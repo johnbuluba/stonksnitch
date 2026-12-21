@@ -70,6 +70,7 @@ export default defineConfig({
 						{ label: 'Overview', slug: 'sinks' },
 						{ label: 'Actual Budget', slug: 'sinks/actual-budget' },
 						{ label: 'Ghostfolio', slug: 'sinks/ghostfolio' },
+						{ label: 'Wealthfolio', slug: 'sinks/wealthfolio' },
 					],
 				},
 				{

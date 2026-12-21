@@ -76,3 +76,15 @@ connections:
 #     accounts:
 #       - connection: etoro
 #         to: eToro
+#
+# Copy each connection's history, every row as it is, into Wealthfolio.
+#   - name: wealth
+#     kind: wealthfolio
+#     interval: 6h
+#     settings:
+#       url: http://wealthfolio:8088
+#     secrets:
+#       password: WEALTHFOLIO_PASSWORD
+#     accounts:
+#       - connection: etoro
+#         to: eToro

@@ -1,0 +1,662 @@
+// Package wealthfolio copies each connection's history into an account of
+// Wealthfolio (the web edition): every row as an activity, deposits and
+// withdrawals included, as Wealthfolio keeps the cash from the activities.
+//
+// Every activity the sink writes carries the sink's key for it as its
+// source record id, and in its comment that key and a hash of what it
+// says. A run lists the account's activities, adds the ones that are
+// missing and removes its own ones that are no longer wanted or have
+// changed; activities entered by hand are never touched. Each batch is
+// written on its own, so a run that stops part way is carried on by the
+// next.
+package wealthfolio
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/johnbuluba/stonksnitch/internal/model"
+	"github.com/johnbuluba/stonksnitch/internal/sink"
+	"github.com/johnbuluba/stonksnitch/internal/store"
+)
+
+func init() { sink.Register(Wealthfolio{}) }
+
+// Wealthfolio is the sink for Wealthfolio.
+type Wealthfolio struct{}
+
+// Kind implements sink.Sink.
+func (Wealthfolio) Kind() string { return "wealthfolio" }
+
+// Check implements sink.Sink.
+func (Wealthfolio) Check(cfg sink.Config) error {
+	var missing []string
+	if strings.TrimSpace(cfg.Settings["url"]) == "" {
+		missing = append(missing, "setting url")
+	}
+	if cfg.Secrets["password"] == "" {
+		missing = append(missing, "secret password")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%s: required", strings.Join(missing, ", "))
+	}
+	if u, err := url.Parse(cfg.Settings["url"]); err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("setting url: %q is not a URL such as http://wealthfolio:8088", cfg.Settings["url"])
+	}
+	return nil
+}
+
+// Push implements sink.Sink; the runner calls PushHistory instead.
+func (Wealthfolio) Push(context.Context, sink.Config, []sink.Value) (sink.Result, error) {
+	return sink.Result{}, errors.New("wealthfolio copies the history: PushHistory, not Push")
+}
+
+const (
+	// prefix starts the comment of every activity the sink writes.
+	prefix = "stonksnitch:"
+	// batchSize is how many activities one import carries.
+	batchSize = 1000
+	// lookupBatch is how many instruments one look-up asks about, and
+	// quoteBatch how many prices one write carries: both requests are
+	// limited to 2 MB.
+	lookupBatch = 200
+	quoteBatch  = 5000
+	// deleteBatch is how many activities one bulk removal carries.
+	deleteBatch = 500
+	// maxShare is the share of its own activities a run may remove before
+	// it refuses: more looks like stonksnitch has lost history, not like
+	// the history changed.
+	maxShare = 0.5
+	// freeRemovals may always be removed, whatever the share.
+	freeRemovals = 100
+)
+
+type client struct {
+	http     *http.Client
+	base     string
+	password string
+	token    string
+}
+
+// apiError is an answer of Wealthfolio's outside the 2xx range.
+type apiError struct {
+	status int
+	error
+}
+
+func (c *client) do(ctx context.Context, method, path string, body, out any) error {
+	err := c.once(ctx, method, path, body, out)
+	var failed apiError
+	if errors.As(err, &failed) && failed.status == http.StatusUnauthorized && path != "/api/v1/auth/login" {
+		// The session lasts an hour: a long first copy outlives it.
+		if err := c.login(ctx); err != nil {
+			return err
+		}
+		return c.once(ctx, method, path, body, out)
+	}
+	return err
+}
+
+func (c *client) once(ctx context.Context, method, path string, body, out any) error {
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
+	if err != nil {
+		return err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", method, path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	if err != nil {
+		return fmt.Errorf("%s %s: reading the answer: %w", method, path, err)
+	}
+	if resp.StatusCode/100 != 2 {
+		text := strings.TrimSpace(string(data))
+		if len(text) > 300 {
+			text = text[:300] + "…"
+		}
+		return apiError{resp.StatusCode, fmt.Errorf("%s %s: Wealthfolio answered %d: %s", method, path, resp.StatusCode, text)}
+	}
+	if path == "/api/v1/auth/login" {
+		for _, ck := range resp.Cookies() {
+			if ck.Name == "wf_session" {
+				c.token = ck.Value
+			}
+		}
+	}
+	if out == nil || len(data) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("%s %s: unexpected answer: %w", method, path, err)
+	}
+	return nil
+}
+
+func (c *client) login(ctx context.Context) error {
+	c.token = ""
+	if err := c.once(ctx, http.MethodPost, "/api/v1/auth/login", map[string]string{"password": c.password}, nil); err != nil {
+		return fmt.Errorf("logging in: %w", err)
+	}
+	if c.token == "" {
+		return errors.New("logging in: Wealthfolio set no session")
+	}
+	return nil
+}
+
+type account struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Currency string `json:"currency"`
+}
+
+// account finds the account a mapping goes to, by id or else by name, and
+// makes it when there is none of that name.
+func (c *client) account(ctx context.Context, accounts []account, to, currency string) (account, error) {
+	var found []account
+	for _, a := range accounts {
+		if a.ID == to {
+			return a, nil
+		}
+		if a.Name == to {
+			found = append(found, a)
+		}
+	}
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		var made account
+		err := c.do(ctx, http.MethodPost, "/api/v1/accounts", map[string]any{"name": to, "accountType": "SECURITIES",
+			"currency": currency, "isDefault": false, "isActive": true, "trackingMode": "TRANSACTIONS"}, &made)
+		return made, err
+	default:
+		return account{}, fmt.Errorf("%d accounts are called %q: use the account's id", len(found), to)
+	}
+}
+
+// listed is an activity as the search returns it.
+type listed struct {
+	ID               string `json:"id"`
+	Comment          string `json:"comment"`
+	AssetID          string `json:"assetId"`
+	AssetPricingMode string `json:"assetPricingMode"`
+	SourceRecordID   string `json:"sourceRecordId"`
+}
+
+// activities lists an account's activities.
+func (c *client) activities(ctx context.Context, accountID string) ([]listed, error) {
+	var all []listed
+	for page := 0; ; page++ {
+		var res struct {
+			Data []listed `json:"data"`
+			Meta struct {
+				TotalRowCount int `json:"totalRowCount"`
+			} `json:"meta"`
+		}
+		body := map[string]any{"page": page, "pageSize": 2000, "accountIdFilter": accountID,
+			"sort": map[string]any{"id": "date", "desc": false}}
+		if err := c.do(ctx, http.MethodPost, "/api/v1/activities/search", body, &res); err != nil {
+			return nil, err
+		}
+		all = append(all, res.Data...)
+		if len(res.Data) == 0 || len(all) >= res.Meta.TotalRowCount {
+			return all, nil
+		}
+	}
+}
+
+// PushHistory implements sink.HistorySink.
+func (w Wealthfolio) PushHistory(ctx context.Context, cfg sink.Config, data sink.History, accounts []sink.Account) (sink.Result, error) {
+	var res sink.Result
+	if err := w.Check(cfg); err != nil {
+		return res, err
+	}
+	c := &client{http: &http.Client{Timeout: 10 * time.Minute}, base: strings.TrimRight(cfg.Settings["url"], "/"),
+		password: cfg.Secrets["password"]}
+	if err := c.login(ctx); err != nil {
+		return res, err
+	}
+	var list []account
+	if err := c.do(ctx, http.MethodGet, "/api/v1/accounts", nil, &list); err != nil {
+		return res, err
+	}
+	var errs []error
+	for _, a := range accounts {
+		r, err := c.push(ctx, cfg, data, list, a)
+		res.Written += r.Written
+		res.Unchanged += r.Unchanged
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", a.Connection, err))
+		}
+	}
+	return res, errors.Join(errs...)
+}
+
+// push brings one Wealthfolio account up to date with one connection.
+func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, accounts []account, a sink.Account) (sink.Result, error) {
+	var res sink.Result
+	h, err := data.SinkHistory(ctx, a.Connection)
+	if err != nil {
+		return res, err
+	}
+	acct, err := c.account(ctx, accounts, a.To, cfg.BaseCurrency)
+	if err != nil {
+		return res, err
+	}
+	p := planHistory(h.Rows)
+	have, err := c.activities(ctx, acct.ID)
+	if err != nil {
+		return res, err
+	}
+	mine := prefix + a.Connection + ":"
+
+	// What is already there, and on which of Wealthfolio's instruments.
+	instrumentOf := map[string]string{}
+	for _, x := range p.Activities {
+		instrumentOf[x.Key] = x.Instrument
+	}
+	assets := map[string]string{}
+	wanted := make(map[string]bool, len(p.Activities))
+	for _, x := range p.Activities {
+		wanted[comment(a.Connection, x)] = true
+	}
+	held := map[string]bool{}
+	var remove []listed
+	ours := 0
+	for _, x := range have {
+		if !strings.HasPrefix(x.Comment, mine) {
+			continue
+		}
+		ours++
+		if k := keyOf(x.Comment, mine); x.AssetID != "" && instrumentOf[k] != "" {
+			assets[instrumentOf[k]] = x.AssetID
+		}
+		if wanted[x.Comment] && !held[x.Comment] {
+			held[x.Comment] = true
+			continue
+		}
+		remove = append(remove, x)
+	}
+	var add []planned
+	for _, x := range p.Activities {
+		if !held[comment(a.Connection, x)] {
+			add = append(add, x)
+		}
+	}
+	res.Unchanged = len(held)
+
+	if len(remove) > freeRemovals && float64(len(remove)) > maxShare*float64(ours) {
+		return res, fmt.Errorf("refusing to remove %d of the %d activities stonksnitch wrote to %q: that looks like lost history, "+
+			"not changed history; check the connection, or delete the account in Wealthfolio to copy it afresh", len(remove), ours, a.To)
+	}
+	if len(remove) > 0 {
+		// What is being removed must be gone from stonksnitch, not missing
+		// while the figures are rebuilt.
+		if rebuilding, err := data.Rebuilding(ctx); err != nil || rebuilding {
+			if err == nil {
+				err = store.ErrRebuilding
+			}
+			return res, err
+		}
+	}
+	for start := 0; start < len(remove); start += deleteBatch {
+		n, err := c.remove(ctx, remove[start:min(start+deleteBatch, len(remove))])
+		res.Written += n
+		if err != nil {
+			return res, err
+		}
+	}
+
+	symbols, err := c.symbols(ctx, acct.ID, add, assets)
+	if err != nil {
+		return res, err
+	}
+	for start := 0; start < len(add); start += batchSize {
+		batch := add[start:min(start+batchSize, len(add))]
+		rows := make([]importRow, 0, len(batch))
+		for _, x := range batch {
+			rows = append(rows, toImport(a.Connection, acct.ID, x, symbols))
+		}
+		var out importResult
+		if err := c.do(ctx, http.MethodPost, "/api/v1/activities/import", map[string]any{"activities": rows}, &out); err != nil {
+			return res, fmt.Errorf("importing activities %d to %d of %d: %w", start+1, start+len(batch), len(add), err)
+		}
+		if err := out.problem(); err != nil {
+			return res, fmt.Errorf("importing activities %d to %d of %d: %w", start+1, start+len(batch), len(add), err)
+		}
+		res.Written += int(out.Summary.Imported)
+	}
+	if err := c.prices(ctx, acct.ID, h.Prices, mine, instrumentOf); err != nil {
+		return res, fmt.Errorf("writing prices: %w", err)
+	}
+	return res, nil
+}
+
+// remove removes activities in one bulk request. Wealthfolio's bulk change
+// is all or nothing, and removing one side of an exchange removes the
+// other too, so when the request fails they go one at a time, an activity
+// already gone counting as removed.
+func (c *client) remove(ctx context.Context, batch []listed) (int, error) {
+	ids := make([]string, 0, len(batch))
+	for _, x := range batch {
+		ids = append(ids, x.ID)
+	}
+	var out struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/activities/bulk", map[string]any{"deleteIds": ids}, &out); err == nil && len(out.Errors) == 0 {
+		return len(ids), nil
+	}
+	for i, id := range ids {
+		err := c.do(ctx, http.MethodDelete, "/api/v1/activities/"+url.PathEscape(id), nil, nil)
+		var failed apiError
+		if err != nil && (!errors.As(err, &failed) || failed.status != http.StatusNotFound) {
+			return i, err
+		}
+	}
+	return len(ids), nil
+}
+
+// comment is what the sink writes in an activity's comment: its key and a
+// hash of what it says.
+func comment(connection string, x planned) string {
+	return prefix + connection + ":" + x.Key + "#" + hash(x)
+}
+
+// keyOf is the key in one of the sink's comments.
+func keyOf(comment, mine string) string {
+	k := strings.TrimPrefix(comment, mine)
+	if i := strings.LastIndexByte(k, '#'); i >= 0 {
+		k = k[:i]
+	}
+	return k
+}
+
+// hash says what an activity says. It is the planned activity's, not what
+// is sent: how Wealthfolio names the instrument may change from one look-up
+// to the next without the activity changing.
+func hash(x planned) string {
+	b, _ := json.Marshal(x)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:6])
+}
+
+// importRow is an activity as Wealthfolio's import takes it.
+type importRow struct {
+	AccountID      string `json:"accountId"`
+	Date           string `json:"date"`
+	ActivityType   string `json:"activityType"`
+	Subtype        string `json:"subtype,omitempty"`
+	Symbol         string `json:"symbol"`
+	SymbolName     string `json:"symbolName,omitempty"`
+	AssetID        string `json:"assetId,omitempty"`
+	ExchangeMic    string `json:"exchangeMic,omitempty"`
+	QuoteCcy       string `json:"quoteCcy,omitempty"`
+	InstrumentType string `json:"instrumentType,omitempty"`
+	QuoteMode      string `json:"quoteMode,omitempty"`
+	ISIN           string `json:"isin,omitempty"`
+	Quantity       string `json:"quantity,omitempty"`
+	UnitPrice      string `json:"unitPrice,omitempty"`
+	Amount         string `json:"amount,omitempty"`
+	Fee            string `json:"fee,omitempty"`
+	Currency       string `json:"currency"`
+	Comment        string `json:"comment"`
+	Description    string `json:"description,omitempty"`
+	IsExternal     *bool  `json:"isExternal,omitempty"`
+	SourceRecordID string `json:"sourceRecordId"`
+	IsDraft        bool   `json:"isDraft"`
+	IsValid        bool   `json:"isValid"`
+}
+
+type importResult struct {
+	Activities []struct {
+		Errors map[string][]string `json:"errors"`
+	} `json:"activities"`
+	Summary struct {
+		Imported     int     `json:"imported"`
+		Skipped      int     `json:"skipped"`
+		Duplicates   int     `json:"duplicates"`
+		Success      bool    `json:"success"`
+		ErrorMessage *string `json:"errorMessage"`
+	} `json:"summary"`
+}
+
+// problem says what went wrong with an import, naming the first few rows
+// Wealthfolio refused.
+func (r importResult) problem() error {
+	if r.Summary.Success && r.Summary.Skipped == 0 {
+		return nil
+	}
+	var why []string
+	for i, a := range r.Activities {
+		for field, msgs := range a.Errors {
+			why = append(why, fmt.Sprintf("row %d %s: %s", i+1, field, strings.Join(msgs, "; ")))
+		}
+		if len(why) >= 3 {
+			break
+		}
+	}
+	msg := ""
+	if r.Summary.ErrorMessage != nil {
+		msg = *r.Summary.ErrorMessage
+	}
+	return fmt.Errorf("Wealthfolio imported %d, skipped %d (%d as duplicates): %s %s",
+		r.Summary.Imported, r.Summary.Skipped, r.Summary.Duplicates, msg, strings.Join(why, ", "))
+}
+
+// symbol is how Wealthfolio knows an instrument.
+type symbol struct {
+	AssetID, Symbol, Mic, QuoteCcy, Type, Mode string
+}
+
+func dec(d interface{ String() string }, zeroToo bool) string {
+	s := d.String()
+	if s == "0" && !zeroToo {
+		return ""
+	}
+	return s
+}
+
+func toImport(connection, accountID string, x planned, symbols map[string]symbol) importRow {
+	r := importRow{AccountID: accountID, Date: x.Date, ActivityType: x.Type, Subtype: x.Subtype, Currency: x.Currency,
+		Comment: comment(connection, x), Description: x.Note, SourceRecordID: connection + ":" + x.Key, IsValid: true,
+		Quantity: dec(x.Quantity, false), UnitPrice: dec(x.UnitPrice, x.Instrument != ""), Amount: dec(x.Amount, true),
+		Fee: dec(x.Fee, false)}
+	if x.Instrument != "" {
+		r.SymbolName, r.ISIN = x.Name, x.ISIN
+		s := symbols[x.Instrument]
+		if s.AssetID != "" {
+			r.AssetID = s.AssetID
+		}
+		r.Symbol, r.ExchangeMic, r.QuoteCcy, r.InstrumentType, r.QuoteMode = s.Symbol, s.Mic, s.QuoteCcy, s.Type, s.Mode
+		if x.Type == transferIn || x.Type == transferOut {
+			r.Amount = ""
+		}
+	}
+	if x.External {
+		t := true
+		r.IsExternal = &t
+	}
+	return r
+}
+
+// instrumentType is Wealthfolio's kind of an instrument.
+func instrumentType(class string) string {
+	switch class {
+	case model.Crypto:
+		return "CRYPTO"
+	case model.Bond:
+		return "BOND"
+	}
+	return "EQUITY"
+}
+
+// symbols decides how Wealthfolio knows each instrument of the activities:
+// an instrument already used by the sink's activities keeps its asset; one
+// with an ISIN that Wealthfolio's look-up finds is priced from the market;
+// any other is priced by hand, from the broker's prices.
+func (c *client) symbols(ctx context.Context, accountID string, add []planned, assets map[string]string) (map[string]symbol, error) {
+	out := map[string]symbol{}
+	var ask []planned
+	for _, x := range add {
+		if x.Instrument == "" {
+			continue
+		}
+		if _, done := out[x.Instrument]; done {
+			continue
+		}
+		if id := assets[x.Instrument]; id != "" {
+			out[x.Instrument] = symbol{AssetID: id}
+			continue
+		}
+		out[x.Instrument] = manual(x)
+		if x.ISIN != "" && !strings.HasPrefix(x.Instrument, "cfd:") {
+			ask = append(ask, x)
+		}
+	}
+	for start := 0; start < len(ask); start += lookupBatch {
+		batch := ask[start:min(start+lookupBatch, len(ask))]
+		type candidate struct {
+			Key            string `json:"key"`
+			AccountID      string `json:"accountId"`
+			Symbol         string `json:"symbol"`
+			Currency       string `json:"currency,omitempty"`
+			ISIN           string `json:"isin,omitempty"`
+			InstrumentType string `json:"instrumentType"`
+			Name           string `json:"name,omitempty"`
+		}
+		cands := make([]candidate, 0, len(batch))
+		for _, x := range batch {
+			sym := x.Ticker
+			if sym == "" {
+				sym = x.ISIN
+			}
+			cands = append(cands, candidate{Key: x.Instrument, AccountID: accountID, Symbol: sym, Currency: quoteCcy(x),
+				ISIN: x.ISIN, InstrumentType: instrumentType(x.Class), Name: x.Name})
+		}
+		var res []struct {
+			Key     string `json:"key"`
+			Status  string `json:"status"`
+			AssetID string `json:"assetId"`
+			Draft   *struct {
+				InstrumentSymbol      string `json:"instrumentSymbol"`
+				InstrumentExchangeMic string `json:"instrumentExchangeMic"`
+				QuoteCcy              string `json:"quoteCcy"`
+				InstrumentType        string `json:"instrumentType"`
+			} `json:"draft"`
+		}
+		if err := c.do(ctx, http.MethodPost, "/api/v1/activities/import/assets/preview", map[string]any{"candidates": cands}, &res); err != nil {
+			return nil, fmt.Errorf("looking up instruments: %w", err)
+		}
+		for _, r := range res {
+			switch {
+			case r.Status == "EXISTING_ASSET" && r.AssetID != "":
+				out[r.Key] = symbol{AssetID: r.AssetID}
+			case r.Status == "AUTO_RESOLVED_NEW_ASSET" && r.Draft != nil && r.Draft.InstrumentSymbol != "" && r.Draft.QuoteCcy != "":
+				out[r.Key] = symbol{Symbol: r.Draft.InstrumentSymbol, Mic: r.Draft.InstrumentExchangeMic, QuoteCcy: r.Draft.QuoteCcy,
+					Type: r.Draft.InstrumentType, Mode: "MARKET"}
+			}
+		}
+	}
+	return out, nil
+}
+
+func quoteCcy(x planned) string {
+	if x.InstrumentCurrency != "" {
+		return x.InstrumentCurrency
+	}
+	return x.Currency
+}
+
+// manual is an instrument priced by hand: a contract, an option, or one
+// Wealthfolio's look-up does not find.
+func manual(x planned) symbol {
+	sym := x.Ticker
+	if sym == "" {
+		sym = x.ISIN
+	}
+	if sym == "" {
+		sym = x.Instrument
+	}
+	if strings.HasPrefix(x.Instrument, "cfd:") {
+		sym += ".CFD"
+	}
+	return symbol{Symbol: strings.ToUpper(sym), QuoteCcy: quoteCcy(x), Type: instrumentType(x.Class), Mode: "MANUAL"}
+}
+
+// prices writes the broker's prices of the instruments Wealthfolio prices
+// by hand, so that their holdings are worth what the broker says between
+// trades. A price already there is left as it is.
+func (c *client) prices(ctx context.Context, accountID string, prices []store.SinkPrice, mine string, instrumentOf map[string]string) error {
+	if len(prices) == 0 {
+		return nil
+	}
+	have, err := c.activities(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	assets := map[string]string{}
+	for _, x := range have {
+		if x.AssetID == "" || x.AssetPricingMode != "MANUAL" || !strings.HasPrefix(x.Comment, mine) {
+			continue
+		}
+		if in := instrumentOf[keyOf(x.Comment, mine)]; in != "" {
+			assets[in] = x.AssetID
+		}
+	}
+	type quote struct {
+		Symbol   string `json:"symbol"`
+		Date     string `json:"date"`
+		Close    string `json:"close"`
+		Currency string `json:"currency"`
+	}
+	var quotes []quote
+	for _, p := range prices {
+		if id := assets[p.Instrument]; id != "" && p.Price != "" && !strings.HasPrefix(p.Price, "-") && p.Price != "0" {
+			quotes = append(quotes, quote{Symbol: id, Date: p.Day, Close: p.Price, Currency: p.Currency})
+		}
+	}
+	sort.Slice(quotes, func(i, j int) bool {
+		if quotes[i].Symbol != quotes[j].Symbol {
+			return quotes[i].Symbol < quotes[j].Symbol
+		}
+		return quotes[i].Date < quotes[j].Date
+	})
+	for start := 0; start < len(quotes); start += quoteBatch {
+		batch := quotes[start:min(start+quoteBatch, len(quotes))]
+		if err := c.do(ctx, http.MethodPost, "/api/v1/market-data/quotes/import",
+			map[string]any{"quotes": batch, "overwriteExisting": false}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}

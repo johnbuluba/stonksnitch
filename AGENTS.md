@@ -19,7 +19,7 @@ tax or bookkeeping tool.
 | `internal/source` | the broker interface, and the one HTTP client brokers may use |
 | `internal/source/<broker>` | one package per broker: `ibkr`, `freedom24`, `etoro`, `trading212` |
 | `internal/engine` | scheduler and syncs |
-| `internal/sink` | the sink interface and runner; `internal/sink/<tool>` one package per tool (`actual`, `ghostfolio`) |
+| `internal/sink` | the sink interface and runner; `internal/sink/<tool>` one package per tool (`actual`, `ghostfolio`, `wealthfolio`) |
 | `internal/returns` | the money-weighted return (XIRR) |
 | `internal/normalise` | runs each broker's mapping over the stored answers |
 | `internal/store` | PostgreSQL: queries and `migrations/` |
@@ -96,8 +96,8 @@ A sink pushes the stored figures to another tool, and is a single package too:
 1. `internal/sink/<tool>/`: register in `init()`, implement `sink.Sink` (`Check` the
    settings and secrets, `Push` the values). A tool that needs the history rather than
    today's value implements `sink.HistorySink` too, and the runner calls `PushHistory`
-   with `store.SinkHistory` to read (`ghostfolio`). Running it twice must change
-   nothing: `actual` keeps one row a day and corrects it, `ghostfolio` tags its
+   with `store.SinkHistory` to read (`ghostfolio`, `wealthfolio`). Running it twice must change
+   nothing: `actual` keeps one row a day and corrects it, `ghostfolio` and `wealthfolio` tag their
    activities with a key and a hash and only replaces what changed.
 2. Tests against a fake of the tool's API with invented figures; `actual` also has a
    test that only runs when pointed at a throwaway instance.

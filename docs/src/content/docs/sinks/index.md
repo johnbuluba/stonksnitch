@@ -11,6 +11,7 @@ fails never fails a sync.
 |---|---|
 | [Actual Budget](/stonksnitch/sinks/actual-budget/) | Keeps an off-budget account per broker at the broker's current value. |
 | [Ghostfolio](/stonksnitch/sinks/ghostfolio/) | Copies each broker's trades, dividends and fees, with the cash as the account's balance. |
+| [Wealthfolio](/stonksnitch/sinks/wealthfolio/) | Copies each broker's history, every row as an activity, deposits and withdrawals included. |
 
 Sinks are configured under `sinks:`, next to `connections:`. Every sink names the
 connections it sends and where each one goes:
@@ -31,8 +32,8 @@ While stonksnitch rebuilds its figures after an upgrade, they are incomplete for
 moment, so no sink runs until the rebuild is over. A connection without a priced value
 is left out of that run, and the log line `sink left connections out` names it. A run
 that has nothing to send at all counts as failed, so the alert fires. The Ghostfolio
-sink copies the history rather than a value, so it sends a connection whatever its
-prices.
+and Wealthfolio sinks copy the history rather than a value, so they send a connection
+whatever its prices.
 
 ## Watching them
 
