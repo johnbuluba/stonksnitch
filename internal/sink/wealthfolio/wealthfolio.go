@@ -207,7 +207,16 @@ type listed struct {
 	Comment          string `json:"comment"`
 	AssetID          string `json:"assetId"`
 	AssetPricingMode string `json:"assetPricingMode"`
+	ExchangeMic      string `json:"exchangeMic"`
+	AssetQuoteCcy    string `json:"assetQuoteCcy"`
 	SourceRecordID   string `json:"sourceRecordId"`
+}
+
+// misplaced reports whether an activity is on a market listing that cannot
+// be its instrument, as the look-up could hand out before the sink checked
+// listings.
+func misplaced(x planned, l listed) bool {
+	return l.AssetPricingMode == "MARKET" && l.AssetQuoteCcy != "" && !fits(x, l.ExchangeMic, l.AssetQuoteCcy)
 }
 
 // activities lists an account's activities.
@@ -277,30 +286,44 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 	}
 	mine := prefix + a.Connection + ":"
 
-	// What is already there, and on which of Wealthfolio's instruments.
-	instrumentOf := map[string]string{}
+	// What is already there, and on which of Wealthfolio's instruments. An
+	// instrument on a listing that cannot be it is moved: its activities
+	// are written again.
+	byKey, instrumentOf := map[string]planned{}, map[string]string{}
 	for _, x := range p.Activities {
-		instrumentOf[x.Key] = x.Instrument
+		byKey[x.Key], instrumentOf[x.Key] = x, x.Instrument
+	}
+	moved := map[string]bool{}
+	for _, x := range have {
+		if y, ok := byKey[keyOf(x.Comment, mine)]; ok && strings.HasPrefix(x.Comment, mine) && y.Instrument != "" && misplaced(y, x) {
+			moved[y.Instrument] = true
+		}
 	}
 	assets := map[string]string{}
 	wanted := make(map[string]bool, len(p.Activities))
 	for _, x := range p.Activities {
-		wanted[comment(a.Connection, x)] = true
+		if !moved[x.Instrument] {
+			wanted[comment(a.Connection, x)] = true
+		}
 	}
 	held := map[string]bool{}
 	var remove []listed
-	ours := 0
+	ours, moving := 0, 0
 	for _, x := range have {
 		if !strings.HasPrefix(x.Comment, mine) {
 			continue
 		}
 		ours++
-		if k := keyOf(x.Comment, mine); x.AssetID != "" && instrumentOf[k] != "" {
-			assets[instrumentOf[k]] = x.AssetID
+		y, ok := byKey[keyOf(x.Comment, mine)]
+		if ok && x.AssetID != "" && y.Instrument != "" && !moved[y.Instrument] {
+			assets[y.Instrument] = x.AssetID
 		}
 		if wanted[x.Comment] && !held[x.Comment] {
 			held[x.Comment] = true
 			continue
+		}
+		if ok && moved[y.Instrument] && x.Comment == comment(a.Connection, y) {
+			moving++
 		}
 		remove = append(remove, x)
 	}
@@ -312,9 +335,10 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 	}
 	res.Unchanged = len(held)
 
-	if len(remove) > freeRemovals && float64(len(remove)) > maxShare*float64(ours) {
+	// Moving is not losing history: the guard counts only what goes.
+	if gone := len(remove) - moving; gone > freeRemovals && float64(gone) > maxShare*float64(ours) {
 		return res, fmt.Errorf("refusing to remove %d of the %d activities stonksnitch wrote to %q: that looks like lost history, "+
-			"not changed history; check the connection, or delete the account in Wealthfolio to copy it afresh", len(remove), ours, a.To)
+			"not changed history; check the connection, or delete the account in Wealthfolio to copy it afresh", gone, ours, a.To)
 	}
 	if len(remove) > 0 {
 		// What is being removed must be gone from stonksnitch, not missing

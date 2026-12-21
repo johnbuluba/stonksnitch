@@ -49,8 +49,10 @@ ticker with `.CFD` added. Instruments priced by hand get the broker's value of o
 on the days stonksnitch saw them held, in the currency of that value. (eToro quotes a
 London share in pence but values it in dollars; the dollars are what count.)
 
-Once an instrument is on Wealthfolio's books, it stays on the same one: a later look-up
-that finds a different listing does not move it.
+Once an instrument is on a listing, it stays there: a later look-up that finds a
+different listing does not move it. The exception is a listing that cannot be the
+instrument, on another market or in another currency: each run checks, and writes the
+instrument's activities again, on a listing that fits or priced by hand.
 
 ## Keeping it in sync
 

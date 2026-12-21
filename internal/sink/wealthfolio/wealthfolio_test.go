@@ -30,8 +30,10 @@ type fakeWealthfolio struct {
 	sessions   map[string]bool
 	logins     int
 	next       int
-	// lookups answers the instrument look-up, by the symbol asked for.
+	// lookups answers the instrument look-up, by the symbol asked for;
+	// assets are the listings of assets made otherwise, by asset id.
 	lookups map[string]listing
+	assets  map[string]listing
 	quotes  int
 	// expireIn ends every session after that many more requests, as an
 	// hour does in the middle of a long copy.
@@ -51,7 +53,7 @@ type listing struct {
 }
 
 func newFake() *fakeWealthfolio {
-	return &fakeWealthfolio{sessions: map[string]bool{}, lookups: map[string]listing{}}
+	return &fakeWealthfolio{sessions: map[string]bool{}, lookups: map[string]listing{}, assets: map[string]listing{}}
 }
 
 func (f *fakeWealthfolio) id() string { f.next++; return "id-" + strconv.Itoa(f.next) }
@@ -139,7 +141,12 @@ func (f *fakeWealthfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					mode = "MANUAL"
 				}
 			}
-			data = append(data, listed{ID: a.ID, Comment: a.Comment, AssetID: a.AssetID, AssetPricingMode: mode, SourceRecordID: a.SourceRecordID})
+			mic, ccy := a.ExchangeMic, a.QuoteCcy
+			if l, ok := f.assets[a.AssetID]; ok {
+				mic, ccy = l.Mic, l.Ccy
+			}
+			data = append(data, listed{ID: a.ID, Comment: a.Comment, AssetID: a.AssetID, AssetPricingMode: mode, SourceRecordID: a.SourceRecordID,
+				ExchangeMic: mic, AssetQuoteCcy: ccy})
 		}
 		reply(map[string]any{"data": data, "meta": map[string]int{"totalRowCount": len(of)}})
 		if f.vanish != "" {
@@ -474,5 +481,63 @@ func TestAListingInTheWrongCurrencyOrCountryIsNotTaken(t *testing.T) {
 	}
 	if a := got["NVDA"]; a.AssetID != "asset:NVDA" {
 		t.Errorf("an American share Wealthfolio already knows: %+v", a)
+	}
+}
+
+// An instrument put on the wrong listing before the sink checked listings
+// is moved: its activities are written again, priced by hand.
+func TestAnInstrumentOnTheWrongListingIsMoved(t *testing.T) {
+	f := newFake()
+	robo := store.SinkRow{Instrument: "IE0000000009", ISIN: "IE0000000009", Ticker: "ROBO", BrokerSymbol: "ROBO", InstrumentCurrency: "EUR"}
+	vod := store.SinkRow{Instrument: "VOD:GB", Ticker: "VOD", Market: "GB", BrokerSymbol: "VOD.L"}
+	h := shares(robo, vod)
+	p := planHistory(h.Rows)
+	f.accounts = append(f.accounts, account{ID: "acct", Name: "Broker", Currency: "EUR"})
+	f.assets["asset:ROBO"] = listing{Mic: "ARCX", Ccy: "USD"}
+	f.assets["asset:VOD"] = listing{Mic: "XLON", Ccy: "GBp"}
+	for i, x := range p.Activities {
+		asset := map[int]string{0: "asset:ROBO", 1: "asset:VOD"}[i]
+		f.activities = append(f.activities, stored{ID: "old" + strconv.Itoa(i), importRow: importRow{AccountID: "acct",
+			Comment: comment("broker", x), SourceRecordID: "broker:" + x.Key, AssetID: asset}})
+	}
+
+	got := importedAs(t, f, h)
+	if a := got["ROBO"]; a.ID == "old0" || a.QuoteMode != "MANUAL" {
+		t.Errorf("the fund on an American listing: %+v", a)
+	}
+	if a := got["VOD.L"]; a.ID != "old1" {
+		t.Errorf("the share on the right listing is left alone: %+v", a)
+	}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	res, err := Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), &history{h: map[string]store.SinkHistory{"broker": h}},
+		[]sink.Account{{Connection: "broker", To: "Broker"}})
+	if err != nil || res.Written != 0 {
+		t.Errorf("a second run: %+v, %v (want nothing to write)", res, err)
+	}
+}
+
+// Moving every activity of an instrument is not lost history: the guard
+// against removing most of the history lets it through.
+func TestMovingAnInstrumentIsNotRefused(t *testing.T) {
+	f := newFake()
+	robo := store.SinkRow{Instrument: "IE0000000009", ISIN: "IE0000000009", Ticker: "ROBO", BrokerSymbol: "ROBO", InstrumentCurrency: "EUR"}
+	rows := make([]store.SinkRow, 150)
+	for i := range rows {
+		rows[i] = robo
+	}
+	h := shares(rows...)
+	f.accounts = append(f.accounts, account{ID: "acct", Name: "Broker", Currency: "EUR"})
+	f.assets["asset:ROBO"] = listing{Mic: "ARCX", Ccy: "USD"}
+	for i, x := range planHistory(h.Rows).Activities {
+		f.activities = append(f.activities, stored{ID: "old" + strconv.Itoa(i), importRow: importRow{AccountID: "acct",
+			Comment: comment("broker", x), SourceRecordID: "broker:" + x.Key, AssetID: "asset:ROBO"}})
+	}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	res, err := Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), &history{h: map[string]store.SinkHistory{"broker": h}},
+		[]sink.Account{{Connection: "broker", To: "Broker"}})
+	if err != nil || res.Written != 300 {
+		t.Errorf("moving 150 activities: %+v, %v (want 150 removed and 150 written)", res, err)
 	}
 }
