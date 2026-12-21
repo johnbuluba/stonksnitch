@@ -92,18 +92,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          # This job keeps its own build cache: the objects of both
-          # platforms as the image needs them, not those of the tests.
+          # A release is built from nothing: no build cache another run
+          # left behind goes into a published image.
           cache: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: ko-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            ko-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            ko-${{ runner.os }}-
       - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
         with:
           # renovate: datasource=github-releases depName=ko-build/ko
@@ -176,23 +167,39 @@ jobs:
         with:
           # renovate: datasource=github-releases depName=helm/helm
           version: v4.3.3
+      # helm pushes only under the chart's version, which would publish it
+      # before it is signed. So helm pushes it to a registry on this runner,
+      # and oras copies it from there by digest, which it keeps, under a
+      # staging tag; the version tag comes after the signature, as the
+      # image's does.
       - name: Package and push chart
         id: chart
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker run -d --name local-registry -p 127.0.0.1:5000:5000 \
+            registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
+          for _ in $(seq 30); do curl -fs http://127.0.0.1:5000/v2/ >/dev/null && break; sleep 1; done
           helm package charts/stonksnitch -d /tmp/chart
-          helm push "/tmp/chart/stonksnitch-${VERSION}.tgz" "$CHART_REPO" 2>&1 | tee /tmp/push.log
+          helm push "/tmp/chart/stonksnitch-${VERSION}.tgz" oci://127.0.0.1:5000/charts --plain-http 2>&1 | tee /tmp/push.log
           digest=$(awk '/^Digest:/ {print $2}' /tmp/push.log)
           [[ "$digest" == sha256:* ]] || { echo "helm did not say the chart's digest"; exit 1; }
+          staging="sha-$(git rev-parse HEAD | cut -c1-7)"
+          oras cp --from-plain-http "127.0.0.1:5000/charts/stonksnitch@${digest}" "${CHART_REPO#oci://}/stonksnitch:${staging}"
+          [[ "$(oras resolve "${CHART_REPO#oci://}/stonksnitch:${staging}")" == "$digest" ]] || {
+            echo "the chart's digest changed on the way"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Sign the chart
         if: env.PUBLIC == 'true'
         env:
           DIGEST: ${{ steps.chart.outputs.digest }}
         run: cosign sign --yes "${CHART_REPO#oci://}/stonksnitch@${DIGEST}"
+      - name: Tag the chart with its version
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          DIGEST: ${{ steps.chart.outputs.digest }}
+        run: oras tag "${CHART_REPO#oci://}/stonksnitch@${DIGEST}" "$VERSION"
 
       # Artifact Hub reads who publishes the chart from a small file kept in
       # the registry beside it, under the tag artifacthub.io.
