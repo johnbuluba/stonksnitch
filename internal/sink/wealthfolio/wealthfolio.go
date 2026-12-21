@@ -650,7 +650,7 @@ var micCountry = map[string]string{
 	"XLON": "GB", "XETR": "DE", "XFRA": "DE", "XSTU": "DE", "XMUN": "DE", "XBER": "DE", "XDUS": "DE", "XHAM": "DE",
 	"XPAR": "FR", "XAMS": "NL", "XBRU": "BE", "XLIS": "PT", "XMIL": "IT", "XMAD": "ES", "XHEL": "FI", "XSTO": "SE",
 	"XCSE": "DK", "XOSL": "NO", "XSWX": "CH", "XDUB": "IE", "XWBO": "AT", "XHKG": "HK", "XDFM": "AE", "XADS": "AE",
-	"XASX": "AU", "XTKS": "JP", "XTSE": "CA", "XSAU": "SA",
+	"XASX": "AU", "XTKS": "JP", "XTSE": "CA", "XSAU": "SA", "XMEX": "MX", "XHAN": "DE", "XGAT": "DE", "XSWB": "DE",
 }
 
 func quoteCcy(x planned) string {
