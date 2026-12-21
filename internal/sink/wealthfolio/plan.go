@@ -174,8 +174,10 @@ func planHistory(rows []store.SinkRow) plan {
 			a.UnitPrice = value.DivRound(a.Quantity, 10)
 			a.Amount = value
 			if sameFee && !charged.IsZero() {
+				// By the activity's side, not the broker's type: a short
+				// contract opens as a sale and pays its fee all the same.
 				a.Fee = charged
-				if r.Type == model.Buy {
+				if a.Type == buy {
 					a.Amount = value.Add(charged)
 				} else {
 					a.Amount = value.Sub(charged)

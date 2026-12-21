@@ -311,3 +311,13 @@ func TestACorporateActionKeepsItsCash(t *testing.T) {
 	eq(t, "cash amount", c.Amount.String(), "25")
 	eq(t, "cash instrument", c.Instrument, "")
 }
+
+// A short opens as the broker's sale, yet the margin and its fee both
+// leave the cash.
+func TestAShortContractsFeeIsPaidOnOpening(t *testing.T) {
+	open := onACME(row("c6:open", model.Sell), model.CFD)
+	open.Quantity, open.Amount, open.Fee = s("-5"), s("-100"), s("-2")
+	a := got(t, planHistory([]store.SinkRow{open}), "A1:c6:open")
+	eq(t, "type", a.Type, buy)
+	eq(t, "amount", a.Amount.String(), "102")
+}
