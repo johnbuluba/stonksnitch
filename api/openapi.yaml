@@ -539,7 +539,7 @@ components:
         symbol: {type: string}
         isin: {type: string}
         name: {type: string}
-        quantity: {type: string, nullable: true}
+        quantity: {type: string, nullable: true, description: "units, signed as the broker signs them: IBKR gives a sale as negative, eToro the opening of a short; the type says whether it is a buy or a sale. For a transfer or a corporate action the sign is the direction, negative when the units leave the account"}
         price: {type: string, nullable: true}
         price_currency: {type: string, description: "what price is quoted in; it can differ from currency, the one amount is in"}
         currency: {type: string}
