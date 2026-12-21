@@ -216,14 +216,10 @@ func serveCmd(a *app) *cobra.Command {
 					"set", config.EnvPrefix+"API__READ_TOKEN and "+config.EnvPrefix+"API__ADMIN_TOKEN")
 			}
 
-			srv := &http.Server{
-				Addr: a.cfg.Listen,
-				Handler: server.New(server.Deps{
-					Engine: eng, Raw: st, Data: st, Sinks: sinks, ReadToken: a.cfg.API.ReadToken, AdminToken: a.cfg.API.AdminToken,
-					Version: version, Registry: reg, Metrics: metrics, Log: a.log, Background: ctx,
-				}),
-				ReadHeaderTimeout: 10 * time.Second,
-			}
+			srv := httpServer(a.cfg.Listen, server.New(server.Deps{
+				Engine: eng, Raw: st, Data: st, Sinks: sinks, ReadToken: a.cfg.API.ReadToken, AdminToken: a.cfg.API.AdminToken,
+				Version: version, Registry: reg, Metrics: metrics, Log: a.log, Background: ctx,
+			}))
 			errs := make(chan error, 2)
 			go func() { errs <- eng.Start(ctx) }()
 			go func() {
@@ -353,4 +349,12 @@ func migrateCmd(a *app) *cobra.Command {
 			}},
 	)
 	return cmd
+}
+
+// httpServer is the API's server. A client that never finishes its request
+// or leaves its connection idle is dropped; an answer is not cut off, as
+// an export or a raw document can take long to send.
+func httpServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 }
