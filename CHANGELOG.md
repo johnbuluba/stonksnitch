@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.20.1](https://github.com/johnbuluba/stonksnitch/compare/v0.20.0...v0.20.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **config:** a pasted key that looks like a variable name is not repeated ([29731c7](https://github.com/johnbuluba/stonksnitch/commit/29731c7970c2ca88b262a9760f5266ad8643e7be))
+* **ibkr:** corporate actions and transfers come out in a fixed order ([9584f27](https://github.com/johnbuluba/stonksnitch/commit/9584f27c659d1179fadcb7682a68010962a99e6e))
+* **normalise:** a document is done only once all its days are written ([919c366](https://github.com/johnbuluba/stonksnitch/commit/919c36633f98125fa82e7508faf8a69030cc7163))
+* **sinks:** a batch Wealthfolio refuses no longer stops the rest ([8c9b22e](https://github.com/johnbuluba/stonksnitch/commit/8c9b22ef7eaea3e206116d44c61a72ee65ba0ea5))
+* **sinks:** a corporate action's cash reaches Wealthfolio apart from its shares ([be6bf54](https://github.com/johnbuluba/stonksnitch/commit/be6bf5402989a8e238223ded00f748abaccaf3ee))
+* **sinks:** a short contract's fee leaves the cash on opening ([09e1276](https://github.com/johnbuluba/stonksnitch/commit/09e1276bd629ede86c40ef94d8d79540795635cf))
+* **sinks:** trade prices replace Wealthfolio's own price of a free share ([67fb59e](https://github.com/johnbuluba/stonksnitch/commit/67fb59e29784406970ff437925435b48a25d25bf))
+* **sinks:** Wealthfolio counts a contract in units of its margin ([aec8dd6](https://github.com/johnbuluba/stonksnitch/commit/aec8dd6f5659287e87e7d868b940081f69953972))
+* **sinks:** Wealthfolio prices hand-priced shares from their trades too ([cef0ae1](https://github.com/johnbuluba/stonksnitch/commit/cef0ae1a29a569c3cdd18249da80a49f644d6eab))
+* **sinks:** Wealthfolio tries the ticker when the ISIN finds the wrong listing ([7c67d5c](https://github.com/johnbuluba/stonksnitch/commit/7c67d5c00e64e411a04ba00505dcf5c73772cbc8))
+* **sinks:** Wealthfolio's guard no longer refuses changed history ([923f1fc](https://github.com/johnbuluba/stonksnitch/commit/923f1fc0e7118a1db04bf2153d46a5ba881179e4))
+* **sources:** answers missing what names their rows are not read silently ([7ffa27d](https://github.com/johnbuluba/stonksnitch/commit/7ffa27df5deee52257975de1d23330bac4b8d6d0))
+* **store:** a share's daily price for the sinks counts all its lots ([944b301](https://github.com/johnbuluba/stonksnitch/commit/944b301b6a55a3459b01d80ad6a9bc444c86d766))
+
 ## [0.20.0](https://github.com/johnbuluba/stonksnitch/compare/v0.19.2...v0.20.0) (2026-12-21)
 
 
