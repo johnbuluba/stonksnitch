@@ -319,3 +319,34 @@ func TestThePoolMustHoldASyncAndItsQueries(t *testing.T) {
 		t.Errorf("4 connections: %v", err)
 	}
 }
+
+// The most likely mistake with secrets: the key itself pasted where the
+// name of its environment variable belongs. It must never be printed (the
+// problem text reaches the log, `config check` and the open status page),
+// and it is redacted wherever else it would appear.
+func TestAKeyPastedUnderSecretsIsNotEchoed(t *testing.T) {
+	pasted := strings.Replace(oneConn, "{token: IBKR_FLEX_TOKEN}", "{token: 'abc123-real/key+pasted='}", 1)
+	cfg := mustLoad(t, pasted, dbEnv)
+	got := cfg.Connections[0].Problem
+	if strings.Contains(got, "abc123") || !strings.Contains(got, "secret token") || !strings.Contains(got, "name of an environment variable") {
+		t.Errorf("problem %q", got)
+	}
+	redacted := false
+	for _, v := range cfg.SecretValues() {
+		if v == "abc123-real/key+pasted=" {
+			redacted = true
+		}
+	}
+	if !redacted {
+		t.Error("the pasted key is not among the values the log redacts")
+	}
+	// config check prints Redacted(), secrets names included.
+	if out := fmt.Sprintf("%+v", cfg.Redacted()); strings.Contains(out, "abc123") {
+		t.Errorf("Redacted() still shows the pasted key: %s", out)
+	}
+	// A plain name of a variable is still a name, even in lower case.
+	named := strings.Replace(oneConn, "{token: IBKR_FLEX_TOKEN}", "{token: ibkr_token}", 1)
+	if got := mustLoad(t, named, dbEnv, "ibkr_token=x").Connections[0].Problem; got != "" {
+		t.Errorf("a lower-case variable name: %q", got)
+	}
+}

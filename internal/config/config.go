@@ -293,6 +293,12 @@ func resolve(secretEnv, settings, environ map[string]string, problem func(string
 	secrets := make(map[string]string, len(secretEnv))
 	for _, name := range sortedKeys(secretEnv) {
 		variable := secretEnv[name]
+		// The key itself where the name of its variable belongs: never
+		// repeat it, the problem is shown in the log and on the page.
+		if !envName.MatchString(variable) {
+			problem(fmt.Sprintf("secret %s: must be the name of an environment variable that holds the key, not the key itself", name))
+			continue
+		}
 		// Pasted keys often end in a newline.
 		value := strings.TrimSpace(environ[variable])
 		switch value {
@@ -322,6 +328,21 @@ func (c *Connection) setProblem(p string) {
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
+// envName is what the name of an environment variable looks like.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// pastedKeys are the values under secrets: that are not names of
+// variables, likely keys pasted there by mistake.
+func pastedKeys(secretEnv map[string]string) []string {
+	var out []string
+	for _, name := range sortedKeys(secretEnv) {
+		if v := secretEnv[name]; v != "" && !envName.MatchString(v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
 
 // MinOpenConns is the smallest database pool that holds one sync's lock,
 // the reading after it and a query besides.
@@ -464,10 +485,16 @@ func (c *Config) SecretValues() []string {
 		for _, name := range sortedKeys(conn.Secrets) {
 			add(conn.Secrets[name])
 		}
+		for _, v := range pastedKeys(conn.SecretEnv) {
+			add(v)
+		}
 	}
 	for _, sink := range c.Sinks {
 		for _, name := range sortedKeys(sink.Secrets) {
 			add(sink.Secrets[name])
+		}
+		for _, v := range pastedKeys(sink.SecretEnv) {
+			add(v)
 		}
 	}
 	add(c.API.ReadToken)
@@ -510,6 +537,7 @@ func (c *Config) Redacted() Config {
 		for name := range c.Connections[i].Secrets {
 			conn.Secrets[name] = masked
 		}
+		conn.SecretEnv = maskPasted(conn.SecretEnv)
 		out.Connections[i] = conn
 	}
 	out.Sinks = make([]Sink, len(c.Sinks))
@@ -518,7 +546,24 @@ func (c *Config) Redacted() Config {
 		for name := range c.Sinks[i].Secrets {
 			sink.Secrets[name] = masked
 		}
+		sink.SecretEnv = maskPasted(sink.SecretEnv)
 		out.Sinks[i] = sink
+	}
+	return out
+}
+
+// maskPasted copies secretEnv and masks every value that is not a variable
+// name: a key pasted there by mistake.
+func maskPasted(secretEnv map[string]string) map[string]string {
+	if secretEnv == nil {
+		return nil
+	}
+	out := make(map[string]string, len(secretEnv))
+	for name, v := range secretEnv {
+		if v != "" && !envName.MatchString(v) {
+			v = masked
+		}
+		out[name] = v
 	}
 	return out
 }
