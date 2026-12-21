@@ -436,9 +436,11 @@ type TransactionRow struct {
 	Price *string `json:"price"`
 
 	// PriceCurrency what price is quoted in; it can differ from currency, the one amount is in
-	PriceCurrency string  `json:"price_currency"`
-	Quantity      *string `json:"quantity"`
-	Symbol        string  `json:"symbol"`
+	PriceCurrency string `json:"price_currency"`
+
+	// Quantity units, signed as the broker signs them: IBKR gives a sale as negative, eToro the opening of a short; the type says whether it is a buy or a sale. For a transfer or a corporate action the sign is the direction, negative when the units leave the account
+	Quantity *string `json:"quantity"`
+	Symbol   string  `json:"symbol"`
 
 	// Time UTC, RFC 3339
 	Time string `json:"time"`
