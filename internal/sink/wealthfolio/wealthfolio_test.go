@@ -45,6 +45,10 @@ type fakeWealthfolio struct {
 	// of an exchange goes with the other.
 	deletes int
 	vanish  string
+	// refuse is a symbol whose rows Wealthfolio refuses, failing the whole
+	// import they are in; lookupDown fails every look-up.
+	refuse     string
+	lookupDown bool
 }
 
 // listing is what the fake's look-up finds for a symbol: a listing on a
@@ -155,6 +159,8 @@ func (f *fakeWealthfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.remove(f.vanish)
 			f.vanish = ""
 		}
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/activities/import/assets/preview" && f.lookupDown:
+		http.Error(w, `{"code":"INTERNAL"}`, http.StatusInternalServerError)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/activities/import/assets/preview":
 		var body struct {
 			Candidates []struct {
@@ -182,6 +188,15 @@ func (f *fakeWealthfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Activities []importRow `json:"activities"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		for i, a := range body.Activities {
+			if f.refuse != "" && a.Symbol == f.refuse {
+				rows := make([]map[string]any, len(body.Activities))
+				rows[i] = map[string]any{"errors": map[string][]string{"symbol": {"not known"}}}
+				reply(map[string]any{"activities": rows, "summary": map[string]any{"total": len(body.Activities), "imported": 0,
+					"skipped": len(body.Activities), "success": false}})
+				return
+			}
+		}
 		seen := map[string]bool{}
 		for _, a := range f.activities {
 			seen[a.AccountID+"|"+a.SourceRecordID] = true
@@ -685,5 +700,55 @@ func TestAShareNoSnapshotSawIsPricedFromItsTrades(t *testing.T) {
 	// so the trade's price replaces it.
 	if f.overwritten != 1 {
 		t.Errorf("%d prices sent to replace Wealthfolio's own, want 1", f.overwritten)
+	}
+}
+
+// A batch Wealthfolio refuses does not stop the others, nor the prices;
+// the run still fails, naming it.
+func TestARefusedBatchDoesNotStopTheRest(t *testing.T) {
+	f := newFake()
+	rows := make([]store.SinkRow, batchSize+1)
+	for i := range rows {
+		rows[i] = store.SinkRow{Instrument: "XYZ:GB", Ticker: "XYZ", Market: "GB", BrokerSymbol: "XYZ.L"}
+	}
+	rows[batchSize] = store.SinkRow{Instrument: "ABC:GB", Ticker: "ABC", Market: "GB", BrokerSymbol: "ABC.L"}
+	h := shares(rows...)
+	f.refuse = "XYZ:GB"
+	f.accounts = append(f.accounts, account{ID: "acct", Name: "Broker", Currency: "EUR"})
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	res, err := Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), &history{h: map[string]store.SinkHistory{"broker": h}},
+		[]sink.Account{{Connection: "broker", To: "Broker"}})
+	if err == nil {
+		t.Error("want the refused batch reported")
+	}
+	if len(f.activities) != 1 || res.Written != 1 {
+		t.Errorf("%d activities in Wealthfolio, %d written; want the last batch's 1", len(f.activities), res.Written)
+	}
+	if f.quotes == 0 {
+		t.Error("no prices written")
+	}
+}
+
+// When the look-up fails, nothing is removed: what would replace it could
+// not be written.
+func TestAFailedLookUpRemovesNothing(t *testing.T) {
+	f := newFake()
+	h := shares(store.SinkRow{Instrument: "US0000000001", ISIN: "US0000000001", Ticker: "ACME", BrokerSymbol: "ACME", Market: "US"})
+	f.accounts = append(f.accounts, account{ID: "acct", Name: "Broker", Currency: "EUR"})
+	// What is there is an activity stonksnitch no longer has: it would be
+	// removed, and the new one written on a listing still to look up.
+	f.activities = append(f.activities, stored{ID: "old0", importRow: importRow{AccountID: "acct",
+		Comment: "stonksnitch:broker:A1:gone#000000000000", SourceRecordID: "broker:A1:gone"}})
+	f.lookupDown = true
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	_, err := Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), &history{h: map[string]store.SinkHistory{"broker": h}},
+		[]sink.Account{{Connection: "broker", To: "Broker"}})
+	if err == nil {
+		t.Error("want the look-up's failure")
+	}
+	if len(f.activities) != 1 || f.activities[0].ID != "old0" {
+		t.Errorf("activities %+v; want the old one left", f.activities)
 	}
 }

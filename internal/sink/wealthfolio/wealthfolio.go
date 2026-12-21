@@ -369,6 +369,12 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 		return res, fmt.Errorf("refusing to remove %d of the %d activities stonksnitch wrote to %q: that looks like lost history, "+
 			"not changed history; check the connection, or delete the account in Wealthfolio to copy it afresh", gone, ours, a.To)
 	}
+	// The listings are found before anything is removed: what replaces
+	// the removed activities must be writable.
+	symbols, err := c.symbols(ctx, acct.ID, add, assets, found)
+	if err != nil {
+		return res, err
+	}
 	if len(remove) > 0 {
 		// What is being removed must be gone from stonksnitch, not missing
 		// while the figures are rebuilt.
@@ -387,10 +393,9 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 		}
 	}
 
-	symbols, err := c.symbols(ctx, acct.ID, add, assets, found)
-	if err != nil {
-		return res, err
-	}
+	// A batch Wealthfolio refuses does not hold up the others or the
+	// prices; the run fails at the end, naming it.
+	var refused []error
 	for start := 0; start < len(add); start += batchSize {
 		batch := add[start:min(start+batchSize, len(add))]
 		rows := make([]importRow, 0, len(batch))
@@ -398,13 +403,17 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 			rows = append(rows, toImport(a.Connection, acct.ID, x, symbols))
 		}
 		var out importResult
-		if err := c.do(ctx, http.MethodPost, "/api/v1/activities/import", map[string]any{"activities": rows}, &out); err != nil {
-			return res, fmt.Errorf("importing activities %d to %d of %d: %w", start+1, start+len(batch), len(add), err)
+		err := c.do(ctx, http.MethodPost, "/api/v1/activities/import", map[string]any{"activities": rows}, &out)
+		if err == nil {
+			res.Written += int(out.Summary.Imported)
+			err = out.problem()
 		}
-		if err := out.problem(); err != nil {
-			return res, fmt.Errorf("importing activities %d to %d of %d: %w", start+1, start+len(batch), len(add), err)
+		if err != nil {
+			if ctx.Err() != nil {
+				return res, err
+			}
+			refused = append(refused, fmt.Errorf("importing activities %d to %d of %d: %w", start+1, start+len(batch), len(add), err))
 		}
-		res.Written += int(out.Summary.Imported)
 	}
 	// A contract's manual asset is priced by what a unit of it is worth.
 	prices := append([]store.SinkPrice{}, h.Prices...)
@@ -416,9 +425,9 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 	// activities: it prices a share handed out for nothing at 0, which
 	// counts as no price.
 	if err := c.prices(ctx, acct.ID, prices, fillPrices(p.Activities, prices), mine, instrumentOf); err != nil {
-		return res, fmt.Errorf("writing prices: %w", err)
+		refused = append(refused, fmt.Errorf("writing prices: %w", err))
 	}
-	return res, nil
+	return res, errors.Join(refused...)
 }
 
 // remove removes activities in one bulk request. Wealthfolio's bulk change
