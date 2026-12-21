@@ -295,3 +295,19 @@ func TestPricesFromSnapshotsWinOnTheirDay(t *testing.T) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
 }
+
+// A merger paid partly in cash: the old shares go out, and the cash is
+// money the account receives, not the shares' cost.
+func TestACorporateActionKeepsItsCash(t *testing.T) {
+	out := onACME(row("m1", model.CorpAction), model.Stock)
+	out.Quantity, out.Price, out.Amount = s("-10"), s("4"), s("25")
+	p := planHistory([]store.SinkRow{out})
+	a := got(t, p, "A1:m1")
+	eq(t, "shares type", a.Type, transferOut)
+	eq(t, "shares quantity", a.Quantity.String(), "10")
+	eq(t, "shares price", a.UnitPrice.String(), "4")
+	c := got(t, p, "A1:m1:cash")
+	eq(t, "cash type", c.Type, credit)
+	eq(t, "cash amount", c.Amount.String(), "25")
+	eq(t, "cash instrument", c.Instrument, "")
+}

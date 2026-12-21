@@ -303,7 +303,17 @@ func planHistory(rows []store.SinkRow) plan {
 					a.Type = transferOut
 				}
 				price, _ := num(r.Price)
-				if hasAmount && !amount.IsZero() {
+				if r.Type == model.CorpAction && !amount.IsZero() {
+					// Money a corporate action pays or takes besides the
+					// shares (a merger paid partly in cash) is the
+					// account's own, apart from the shares.
+					c := base
+					c.Key, c.Instrument, c.Type, c.Amount = base.Key+":cash", "", credit, amount.Abs()
+					if amount.IsNegative() {
+						c.Type = fee
+					}
+					add(c)
+				} else if hasAmount && !amount.IsZero() {
 					price = amount.Abs().DivRound(qty.Abs(), 10)
 				}
 				a.UnitPrice = price.Abs()
