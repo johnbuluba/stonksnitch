@@ -217,6 +217,26 @@ func TestNormaliseCorporateActionsAndTransfersKeepTheirInstrument(t *testing.T) 
 	decimalIs(t, "transfer amount", moved.Amount, "500")
 }
 
+// The same statement gives the same rows in the same order, every time.
+func TestNormaliseGivesTheSameOrderEachTime(t *testing.T) {
+	with := strings.Replace(fullStatement, `<CorporateActions/><Transfers/>`,
+		`<CorporateActions><CorporateAction accountId="U0000000" assetCategory="STK" symbol="ACME" isin="US0000000001" conid="111" currency="USD" description="ACME SPLIT 4 FOR 1" type="FS" quantity="30" dateTime="20261202;000000" transactionID="7001"/></CorporateActions>`+
+			`<Transfers><Transfer accountId="U0000000" assetCategory="STK" symbol="WIDG" isin="US0000000002" conid="222" currency="USD" description="WIDGET CO" type="ACATS" direction="IN" quantity="5" positionAmount="500" cashTransfer="0" dateTime="20261202;100000" transactionID="7002"/></Transfers>`, 1)
+	order := func() string {
+		var ids []string
+		for _, x := range normaliseText(t, with).Transactions {
+			ids = append(ids, x.ExternalID)
+		}
+		return strings.Join(ids, " ")
+	}
+	first := order()
+	for range 50 {
+		if got := order(); got != first {
+			t.Fatalf("order %q, then %q", first, got)
+		}
+	}
+}
+
 func decimalIs(t *testing.T, what string, d decimal.NullDecimal, want string) {
 	t.Helper()
 	if !d.Valid || d.Decimal.String() != want {

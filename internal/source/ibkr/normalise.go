@@ -307,10 +307,11 @@ func statement(st element, recs *model.Records) error {
 			return err
 		}
 	}
-	for name, kind := range map[string]string{"CorporateActions": model.CorpAction, "Transfers": model.Transfer} {
-		rows, _ := st.section(name)
+	// In a fixed order: the same statement gives the same rows.
+	for _, s := range []struct{ name, kind string }{{"CorporateActions", model.CorpAction}, {"Transfers", model.Transfer}} {
+		rows, _ := st.section(s.name)
 		for _, r := range rows {
-			if err := otherMovement(account, kind, r, fallback, recs); err != nil {
+			if err := otherMovement(account, s.kind, r, fallback, recs); err != nil {
 				return err
 			}
 		}
