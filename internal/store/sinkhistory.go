@@ -69,6 +69,10 @@ type SinkHistory struct {
 	// Prices are the prices of the instruments held as assets, one per
 	// instrument and day.
 	Prices []SinkPrice
+	// ContractPrices are what one unit of the contracts (CFDs) on an
+	// instrument was worth to the broker, one per instrument and day: their
+	// equity over their units, longs and shorts together.
+	ContractPrices []SinkPrice
 	// Held lists the symbols of the positions on Day, as the broker spells
 	// them, sorted.
 	Held []string
@@ -82,7 +86,7 @@ const instrumentKey = `CASE WHEN coalesce(i.isin, '') <> '' THEN i.isin
 // so that the rows, the cash and the prices agree with each other. It
 // returns ErrRebuilding while the figures are being rebuilt.
 func (s *Store) SinkHistory(ctx context.Context, connection string) (SinkHistory, error) {
-	h := SinkHistory{Connection: connection, Rows: []SinkRow{}, Prices: []SinkPrice{}, Held: []string{}}
+	h := SinkHistory{Connection: connection, Rows: []SinkRow{}, Prices: []SinkPrice{}, ContractPrices: []SinkPrice{}, Held: []string{}}
 	opts := &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 	err := s.db.RunInTx(ctx, opts, func(ctx context.Context, tx bun.Tx) error {
 		var rebuilding bool
@@ -134,6 +138,15 @@ func (s *Store) SinkHistory(ctx context.Context, connection string) (SinkHistory
 			SELECT DISTINCT p.symbol FROM latest l
 			JOIN position_snapshots p ON p.connection = ? AND p.account_id = l.account_id AND p.day = l.day
 			WHERE p.symbol <> '' ORDER BY p.symbol`, connection, connection).Scan(ctx, &h.Held); err != nil {
+			return err
+		}
+		if err := tx.NewRaw(`
+			SELECT `+instrumentKey+` AS instrument, p.day::text AS day,
+				trim_scale(round(sum(p.equity) / sum(abs(p.quantity)), 8))::text AS price, p.currency
+			FROM position_snapshots p JOIN instruments i ON i.id = p.instrument_id
+			WHERE p.connection = ? AND p.form = 'contract' AND p.quantity <> 0 AND (`+instrumentKey+`) <> ''
+			GROUP BY 1, 2, 4
+			ORDER BY 1, 2, 4`, connection).Scan(ctx, &h.ContractPrices); err != nil {
 			return err
 		}
 		return tx.NewRaw(`

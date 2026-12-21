@@ -68,6 +68,10 @@ func TestSinkHistoryReadsRowsCashAndPricesOfOneConnection(t *testing.T) {
 	if len(h.Prices) != 1 || h.Prices[0] != (SinkPrice{Instrument: "US0000000001", Day: "2026-01-02", Price: "50", Currency: "USD"}) {
 		t.Errorf("prices %+v", h.Prices)
 	}
+	// A contract's own value of one unit: 25 USD over 10 units.
+	if len(h.ContractPrices) != 1 || h.ContractPrices[0] != (SinkPrice{Instrument: "US0000000001", Day: "2026-01-02", Price: "2.5", Currency: "USD"}) {
+		t.Errorf("contract prices %+v", h.ContractPrices)
+	}
 	if len(h.Held) != 1 || h.Held[0] != "ABC" {
 		t.Errorf("held %v", h.Held)
 	}

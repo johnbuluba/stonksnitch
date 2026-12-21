@@ -541,3 +541,20 @@ func TestMovingAnInstrumentIsNotRefused(t *testing.T) {
 		t.Errorf("moving 150 activities: %+v, %v (want 150 removed and 150 written)", res, err)
 	}
 }
+
+// A contract is priced by hand like a share Wealthfolio does not know: by
+// the broker's value of one unit of it, day by day.
+func TestAContractGetsTheBrokersValueOfAUnit(t *testing.T) {
+	f := newFake()
+	cfd := store.SinkRow{Instrument: "US0000000001", ISIN: "US0000000001", Ticker: "ACME", BrokerSymbol: "ACME", InstrumentCurrency: "USD"}
+	h := shares(cfd)
+	h.Rows[0].AssetClass, h.Rows[0].ExternalID = model.CFD, "c1:open"
+	h.ContractPrices = []store.SinkPrice{{Instrument: "US0000000001", Day: "2025-03-05", Price: "12.5", Currency: "USD"}}
+	got := importedAs(t, f, h)
+	if a := got["ACME"]; a.QuoteMode != "MANUAL" || a.Symbol != "ACME.CFD" {
+		t.Fatalf("the contract: %+v", a)
+	}
+	if f.quotes != 1 {
+		t.Errorf("%d prices written for the contract, want 1", f.quotes)
+	}
+}

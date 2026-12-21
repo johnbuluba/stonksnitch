@@ -377,7 +377,13 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 		}
 		res.Written += int(out.Summary.Imported)
 	}
-	if err := c.prices(ctx, acct.ID, h.Prices, mine, instrumentOf); err != nil {
+	// A contract's manual asset is priced by what a unit of it is worth.
+	prices := append([]store.SinkPrice{}, h.Prices...)
+	for _, p := range h.ContractPrices {
+		p.Instrument = "cfd:" + p.Instrument
+		prices = append(prices, p)
+	}
+	if err := c.prices(ctx, acct.ID, prices, mine, instrumentOf); err != nil {
 		return res, fmt.Errorf("writing prices: %w", err)
 	}
 	return res, nil

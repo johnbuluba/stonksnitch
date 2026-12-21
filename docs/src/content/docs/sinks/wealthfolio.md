@@ -123,7 +123,8 @@ account that doesn't exist yet is made, in your
 - **CFDs are holdings of their margin.** A CFD's opening is a `BUY` of the margin put
   up and its closing a `SELL` of what came back, for a short one as for a long one, so
   the cash and the results are right. While one is open it shows as a holding worth
-  the margin, not the size of the position. One that lost more than its margin closes
+  what the broker says it is worth that day, the margin with its gain or loss so far,
+  not the size of the position. One that lost more than its margin closes
   at nothing, with the rest as a `FEE`.
 - **Some rows are left out**: a trade without an instrument or a quantity, an exchange
   whose other currency stonksnitch can't tell, and rows the broker sent that stonksnitch
