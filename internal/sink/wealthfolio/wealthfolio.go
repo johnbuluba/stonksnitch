@@ -308,7 +308,9 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 	}
 	held := map[string]bool{}
 	var remove []listed
-	ours, moving := 0, 0
+	// gone counts what is removed without coming back: an activity whose
+	// key is no longer in the plan. A changed or moved one is written again.
+	ours, gone := 0, 0
 	for _, x := range have {
 		if !strings.HasPrefix(x.Comment, mine) {
 			continue
@@ -322,8 +324,8 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 			held[x.Comment] = true
 			continue
 		}
-		if ok && moved[y.Instrument] && x.Comment == comment(a.Connection, y) {
-			moving++
+		if !ok {
+			gone++
 		}
 		remove = append(remove, x)
 	}
@@ -335,8 +337,9 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 	}
 	res.Unchanged = len(held)
 
-	// Moving is not losing history: the guard counts only what goes.
-	if gone := len(remove) - moving; gone > freeRemovals && float64(gone) > maxShare*float64(ours) {
+	// Changing or moving is not losing history: the guard counts only what
+	// goes for good.
+	if gone > freeRemovals && float64(gone) > maxShare*float64(ours) {
 		return res, fmt.Errorf("refusing to remove %d of the %d activities stonksnitch wrote to %q: that looks like lost history, "+
 			"not changed history; check the connection, or delete the account in Wealthfolio to copy it afresh", gone, ours, a.To)
 	}

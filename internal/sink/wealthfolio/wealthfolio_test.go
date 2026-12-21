@@ -361,6 +361,45 @@ func TestACopyRefusesToRemoveMostOfTheHistory(t *testing.T) {
 	}
 }
 
+// Changed history is not lost history: when nearly every activity is
+// written again (a corrected mapping), the guard lets it through.
+func TestRewritingMostOfTheHistoryIsNotRefused(t *testing.T) {
+	f := newFake()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	var rows []store.SinkRow
+	for i := range 300 {
+		d := row("p"+strconv.Itoa(i), model.Deposit)
+		d.Amount = s("1")
+		rows = append(rows, d)
+	}
+	h := &history{h: map[string]store.SinkHistory{"broker": {Rows: rows}}}
+	accounts := []sink.Account{{Connection: "broker", To: "Broker"}}
+	if _, err := (Wealthfolio{}).PushHistory(ctx, cfgFor(srv.URL), h, accounts); err != nil {
+		t.Fatal(err)
+	}
+	changed := make([]store.SinkRow, len(rows))
+	copy(changed, rows)
+	for i := range changed {
+		changed[i].Amount = s("2")
+	}
+	h.h["broker"] = store.SinkHistory{Rows: changed}
+	res, err := Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), h, accounts)
+	// Each is removed and written again.
+	if err != nil || res.Written != 600 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	twos := 0
+	for _, x := range f.of(f.accounts[0].ID) {
+		if x.Amount == "2" {
+			twos++
+		}
+	}
+	if twos != 300 {
+		t.Errorf("%d of the activities have the new amount, want 300", twos)
+	}
+}
+
 func TestCheckNeedsTheURLAndThePassword(t *testing.T) {
 	if err := (Wealthfolio{}).Check(sink.Config{Settings: map[string]string{"url": "http://wf:8088"}}); err == nil ||
 		!strings.Contains(err.Error(), "secret password") {
