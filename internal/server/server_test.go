@@ -981,7 +981,9 @@ func TestBrokerErrorTextNeedsALogin(t *testing.T) {
 
 func TestCSVCellsCannotBecomeFormulas(t *testing.T) {
 	for in, want := range map[string]string{"=SUM(A1)": "'=SUM(A1)", "+1+1": "'+1+1", "@cmd": "'@cmd", "-oops": "'-oops",
-		"-110.5": "-110.5", "+5": "+5", "ACME": "ACME", "": "", "-": "'-"} {
+		"-110.5": "-110.5", "+5": "+5", "ACME": "ACME", "": "", "-": "'-",
+		// A tab or carriage return first is also read as the start of a formula.
+		"\t=1+1": "'\t=1+1", "\r=1+1": "'\r=1+1"} {
 		if got := csvCell(in); got != want {
 			t.Errorf("csvCell(%q) = %q, want %q", in, got, want)
 		}

@@ -147,10 +147,11 @@ var loginFailDelay = time.Second
 var plainNumber = regexp.MustCompile(`^[+-]?[0-9]+(\.[0-9]+)?$`)
 
 // csvCell keeps a spreadsheet from reading broker-supplied text as a
-// formula: text that starts like one gets a leading apostrophe. Numbers,
+// formula: text that starts like one (or with a tab or carriage return,
+// which spreadsheets skip) gets a leading apostrophe. Numbers,
 // negative ones included, are left as they are.
 func csvCell(text string) string {
-	if text == "" || !strings.ContainsRune("=+-@", rune(text[0])) || plainNumber.MatchString(text) {
+	if text == "" || !strings.ContainsRune("=+-@\t\r", rune(text[0])) || plainNumber.MatchString(text) {
 		return text
 	}
 	return "'" + text
