@@ -115,8 +115,15 @@ ETORO_USER_KEY=...
 stonksnitch config check
 ```
 
-prints the merged configuration with every secret masked, followed by each
-connection's state. Use it whenever something does not behave as you configured it.
+prints the merged configuration with every secret masked, followed by one line
+for each connection and each sink: `ok`, or why it cannot be used. These are the
+same checks `serve` runs at start, so a line that says `ok` here is not refused
+there. Use it whenever something does not behave as you configured it.
+
+```text
+connection ibkr (ibkr): ok
+sink folio (ghostfolio): cannot be used: secret access_token: required
+```
 
 ## Next
 

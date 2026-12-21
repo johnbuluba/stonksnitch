@@ -11,7 +11,7 @@ The image's entrypoint is the `stonksnitch` binary. In a container it is at
 | `stonksnitch serve` | the service: scheduled syncs, API, status page, metrics |
 | `stonksnitch sync [--connection NAME]` | sync once and exit: every usable connection, or one |
 | `stonksnitch normalise [--rebuild]` | read stored answers not yet turned into records; with `--rebuild`, empty the derived data and read all of them again |
-| `stonksnitch config check` | print the effective configuration with secrets masked, and each connection's state |
+| `stonksnitch config check` | print the effective configuration with secrets masked, and whether each connection and sink can be used |
 | `stonksnitch migrate up` | apply pending database migrations |
 | `stonksnitch migrate down` | roll back the last applied group of migrations (for development) |
 | `stonksnitch migrate status` | list applied and pending migrations |

@@ -11,8 +11,9 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/johnbuluba/stonksnitch/internal/config"
+	"github.com/johnbuluba/stonksnitch/internal/engine"
 	"github.com/johnbuluba/stonksnitch/internal/logging"
-	"github.com/johnbuluba/stonksnitch/internal/source"
+	"github.com/johnbuluba/stonksnitch/internal/sink"
 )
 
 // version is set at build time with -ldflags "-X main.version=…".
@@ -88,14 +89,14 @@ func configCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{Use: "config", Short: "Inspect the configuration"}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "check",
-		Short: "Load the configuration and print it with secrets masked",
+		Short: "Load the configuration, print it with secrets masked, and say which connections and sinks can be used",
 		RunE: func(*cobra.Command, []string) error {
 			out, err := yaml.Marshal(printable(a.cfg.Redacted()))
 			if err != nil {
 				return err
 			}
 			fmt.Print(string(out))
-			for _, line := range connectionLines(a.cfg) {
+			for _, line := range checkLines(a.cfg) {
 				fmt.Println(line)
 			}
 			return nil
@@ -113,6 +114,21 @@ func printable(c config.Config) map[string]any {
 			"settings": conn.Settings, "secrets": conn.SecretEnv,
 		})
 	}
+	sinks := make([]map[string]any, 0, len(c.Sinks))
+	for _, s := range c.Sinks {
+		accounts := make([]map[string]any, 0, len(s.Accounts))
+		for _, a := range s.Accounts {
+			accounts = append(accounts, map[string]any{"connection": a.Connection, "to": a.To})
+		}
+		sinks = append(sinks, map[string]any{
+			"name": s.Name, "kind": s.Kind, "interval": s.Interval.String(),
+			"settings": s.Settings, "secrets": s.SecretEnv, "accounts": accounts,
+		})
+	}
+	pins := make([]map[string]any, 0, len(c.Instruments))
+	for _, p := range c.Instruments {
+		pins = append(pins, map[string]any{"connection": p.Connection, "ticker": p.Ticker, "market": p.Market, "isin": p.ISIN})
+	}
 	return map[string]any{
 		"listen":        c.Listen,
 		"base_currency": c.BaseCurrency,
@@ -124,27 +140,31 @@ func printable(c config.Config) map[string]any {
 			"conn_max_lifetime": c.Database.ConnMaxLifetime.String(),
 			"connect_wait":      c.Database.ConnectWait.String(),
 			"slow_query":        c.Database.SlowQuery.String(),
+			"read_role":         c.Database.ReadRole,
 		},
 		"api":         map[string]any{"read_token": c.API.ReadToken, "admin_token": c.API.AdminToken},
 		"connections": conns,
+		"instruments": pins,
+		"sinks":       sinks,
 	}
 }
 
-func connectionLines(c *config.Config) []string {
-	lines := make([]string, 0, len(c.Connections))
+// checkLines says, for every connection and sink, what serve would say
+// about it: the same checks, from the same code.
+func checkLines(c *config.Config) []string {
+	lines := make([]string, 0, len(c.Connections)+len(c.Sinks))
 	for _, conn := range c.Connections {
-		state := "ok"
-		switch src, known := source.Get(conn.Kind); {
-		case conn.Problem != "":
-			state = "not configured: " + conn.Problem
-		case !known:
-			state = "cannot be used: unknown kind " + conn.Kind
-		default:
-			if err := source.Validate(src, source.Connection{Name: conn.Name, Kind: conn.Kind, Settings: conn.Settings, Secrets: conn.Secrets}); err != nil {
-				state = "cannot be used: " + err.Error()
-			}
-		}
-		lines = append(lines, fmt.Sprintf("%s (%s): %s", conn.Name, conn.Kind, state))
+		lines = append(lines, fmt.Sprintf("connection %s (%s): %s", conn.Name, conn.Kind, state(engine.Problem(conn))))
+	}
+	for _, s := range c.Sinks {
+		lines = append(lines, fmt.Sprintf("sink %s (%s): %s", s.Name, s.Kind, state(sink.Problem(s, c.BaseCurrency))))
 	}
 	return lines
+}
+
+func state(problem string) string {
+	if problem == "" {
+		return "ok"
+	}
+	return "cannot be used: " + problem
 }

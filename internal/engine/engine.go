@@ -135,28 +135,12 @@ const (
 func New(db DB, conns []config.Connection, redact *logging.Redactor, log *slog.Logger) *Engine {
 	e := &Engine{db: db, byName: map[string]*connection{}, redact: redact, log: log, now: time.Now}
 	for _, cfg := range conns {
-		c := &connection{cfg: cfg, problem: cfg.Problem}
-		src, known := source.Get(cfg.Kind)
-		if known {
+		c := &connection{cfg: cfg, problem: Problem(cfg)}
+		if src, known := source.Get(cfg.Kind); known {
 			c.src = src
 		}
-		if c.problem == "" {
-			switch {
-			case !known:
-				c.problem = "unknown kind " + cfg.Kind
-			default:
-				if err := source.Validate(src, sourceConnection(cfg, true)); err != nil {
-					c.problem = err.Error()
-				}
-			}
-		}
 		if raw := cfg.Settings[source.SettingKeyExpiresOn]; raw != "" {
-			day, err := time.Parse(time.DateOnly, raw)
-			if err != nil {
-				if c.problem == "" {
-					c.problem = fmt.Sprintf("setting %s %q is not a date like 2027-01-31", source.SettingKeyExpiresOn, raw)
-				}
-			} else {
+			if day, err := time.Parse(time.DateOnly, raw); err == nil {
 				c.keyExpires = &day
 			}
 		}
@@ -167,6 +151,28 @@ func New(db DB, conns []config.Connection, redact *logging.Redactor, log *slog.L
 		e.byName[cfg.Name] = c
 	}
 	return e
+}
+
+// Problem says why a connection cannot be used (not configured, unknown
+// kind, invalid settings), or "" when it can. serve and config check both
+// use it, so they agree.
+func Problem(cfg config.Connection) string {
+	if cfg.Problem != "" {
+		return cfg.Problem
+	}
+	src, known := source.Get(cfg.Kind)
+	if !known {
+		return "unknown kind " + cfg.Kind
+	}
+	if err := source.Validate(src, sourceConnection(cfg, true)); err != nil {
+		return err.Error()
+	}
+	if raw := cfg.Settings[source.SettingKeyExpiresOn]; raw != "" {
+		if _, err := time.Parse(time.DateOnly, raw); err != nil {
+			return fmt.Sprintf("setting %s %q is not a date like 2027-01-31", source.SettingKeyExpiresOn, raw)
+		}
+	}
+	return ""
 }
 
 // sourceConnection is what a source sees of a connection. The settings the

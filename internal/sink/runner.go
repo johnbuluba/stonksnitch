@@ -65,17 +65,8 @@ const (
 func NewRunner(sinks []config.Sink, data Data, base string, log *slog.Logger) *Runner {
 	r := &Runner{data: data, base: base, log: log}
 	for _, cfg := range sinks {
-		c := &configured{cfg: cfg, st: Status{Name: cfg.Name, Kind: cfg.Kind, Problem: cfg.Problem}}
-		if s, ok := Get(cfg.Kind); !ok {
-			c.st.Problem = fmt.Sprintf("there is no sink of kind %q (known: %s)", cfg.Kind, strings.Join(Kinds(), ", "))
-		} else {
-			c.sink = s
-			if c.st.Problem == "" {
-				if err := s.Check(r.config(cfg)); err != nil {
-					c.st.Problem = err.Error()
-				}
-			}
-		}
+		c := &configured{cfg: cfg, st: Status{Name: cfg.Name, Kind: cfg.Kind, Problem: Problem(cfg, base)}}
+		c.sink, _ = Get(cfg.Kind)
 		if c.st.Problem != "" {
 			log.Warn("sink cannot be used and will not run", "sink", cfg.Name, "kind", cfg.Kind, "problem", c.st.Problem)
 		}
@@ -84,8 +75,26 @@ func NewRunner(sinks []config.Sink, data Data, base string, log *slog.Logger) *R
 	return r
 }
 
-func (r *Runner) config(cfg config.Sink) Config {
-	return Config{Name: cfg.Name, Settings: cfg.Settings, Secrets: cfg.Secrets, BaseCurrency: r.base}
+func (r *Runner) config(cfg config.Sink) Config { return sinkConfig(cfg, r.base) }
+
+func sinkConfig(cfg config.Sink, base string) Config {
+	return Config{Name: cfg.Name, Settings: cfg.Settings, Secrets: cfg.Secrets, BaseCurrency: base}
+}
+
+// Problem says why a sink cannot be used, or "" when it can. serve and
+// config check both use it, so they agree.
+func Problem(cfg config.Sink, base string) string {
+	if cfg.Problem != "" {
+		return cfg.Problem
+	}
+	s, ok := Get(cfg.Kind)
+	if !ok {
+		return fmt.Sprintf("there is no sink of kind %q (known: %s)", cfg.Kind, strings.Join(Kinds(), ", "))
+	}
+	if err := s.Check(sinkConfig(cfg, base)); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // failureRetry is how soon a failed run is tried again, when the sink's
