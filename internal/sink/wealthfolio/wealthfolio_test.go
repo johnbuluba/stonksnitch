@@ -35,6 +35,8 @@ type fakeWealthfolio struct {
 	lookups map[string]listing
 	assets  map[string]listing
 	quotes  int
+	// overwritten counts the prices sent to replace one already there.
+	overwritten int
 	// expireIn ends every session after that many more requests, as an
 	// hour does in the middle of a long copy.
 	expireIn int
@@ -229,10 +231,14 @@ func (f *fakeWealthfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"deleted": body.DeleteIDs, "errors": []any{}})
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/market-data/quotes/import":
 		var body struct {
-			Quotes []map[string]string `json:"quotes"`
+			Quotes    []map[string]string `json:"quotes"`
+			Overwrite bool                `json:"overwriteExisting"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.quotes += len(body.Quotes)
+		if body.Overwrite {
+			f.overwritten += len(body.Quotes)
+		}
 		reply(body.Quotes)
 	default:
 		http.Error(w, "no route "+r.Method+" "+r.URL.Path, http.StatusNotFound)
@@ -572,5 +578,11 @@ func TestAShareNoSnapshotSawIsPricedFromItsTrades(t *testing.T) {
 	}
 	if f.quotes != 1 {
 		t.Errorf("%d prices written, want 1 from the trade", f.quotes)
+	}
+	// Wealthfolio prices a hand-priced asset from its activities itself; a
+	// share handed out for nothing gets 0 there, which counts as no price,
+	// so the trade's price replaces it.
+	if f.overwritten != 1 {
+		t.Errorf("%d prices sent to replace Wealthfolio's own, want 1", f.overwritten)
 	}
 }

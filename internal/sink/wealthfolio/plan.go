@@ -328,46 +328,47 @@ func planHistory(rows []store.SinkRow) plan {
 	return p
 }
 
-// fillPrices adds to the daily prices of instruments those their own trades
-// give: the value of one unit on each day it was bought or sold, where no
-// snapshot priced it that day. Shares handed out for nothing and sold
+// fillPrices gives the prices an instrument's own trades add to the daily
+// prices: the value of one unit on each day it was bought or sold, where no
+// daily price is known for that day. Shares handed out for nothing and sold
 // before any snapshot saw them would otherwise have no price at all, and
-// Wealthfolio leaves such days out of the total. The first price known
-// also stands for the day the units arrived, when that is earlier.
+// Wealthfolio leaves such days out of the total. The first price known also
+// stands for the day the units arrived, when that is earlier.
 func fillPrices(acts []planned, prices []store.SinkPrice) []store.SinkPrice {
 	type day struct{ in, day string }
-	have := make(map[day]store.SinkPrice, len(prices))
+	have := make(map[day]bool, len(prices))
+	first := map[string]store.SinkPrice{}
+	earliest := func(p store.SinkPrice) {
+		if f, ok := first[p.Instrument]; !ok || p.Day < f.Day {
+			first[p.Instrument] = p
+		}
+	}
 	for _, p := range prices {
-		have[day{p.Instrument, p.Day}] = p
+		have[day{p.Instrument, p.Day}] = true
+		earliest(p)
 	}
 	arrived := map[string]string{}
+	var out []store.SinkPrice
 	for _, a := range acts {
 		if a.Instrument == "" || !a.Quantity.IsPositive() {
 			continue
 		}
 		d := a.Date[:10]
-		if first, ok := arrived[a.Instrument]; !ok || d < first {
+		if f, ok := arrived[a.Instrument]; !ok || d < f {
 			arrived[a.Instrument] = d
 		}
 		k := day{a.Instrument, d}
-		if _, ok := have[k]; !ok && a.UnitPrice.IsPositive() {
-			have[k] = store.SinkPrice{Instrument: a.Instrument, Day: d, Price: a.UnitPrice.String(), Currency: a.Currency}
+		if !have[k] && a.UnitPrice.IsPositive() {
+			have[k] = true
+			p := store.SinkPrice{Instrument: a.Instrument, Day: d, Price: a.UnitPrice.String(), Currency: a.Currency}
+			out = append(out, p)
+			earliest(p)
 		}
 	}
-	out := make([]store.SinkPrice, 0, len(have))
-	for _, p := range have {
-		out = append(out, p)
-	}
-	sortPrices(out)
-	// out is sorted, so the first entry of an instrument is its earliest.
-	for i, p := range out {
-		if i > 0 && out[i-1].Instrument == p.Instrument {
-			continue
-		}
-		if d, ok := arrived[p.Instrument]; ok && d < p.Day {
-			early := p
-			early.Day = d
-			out = append(out, early)
+	for in, d := range arrived {
+		if f, ok := first[in]; ok && d < f.Day && !have[day{in, d}] {
+			f.Day = d
+			out = append(out, f)
 		}
 	}
 	sortPrices(out)

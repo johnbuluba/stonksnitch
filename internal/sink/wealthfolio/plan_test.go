@@ -256,7 +256,7 @@ func TestPricesFromTradesFillWhatTheSnapshotsMiss(t *testing.T) {
 	}
 }
 
-// A snapshot's price wins on its day; trades fill the days before.
+// A snapshot's price wins on its day: only the days it leaves are added.
 func TestPricesFromSnapshotsWinOnTheirDay(t *testing.T) {
 	acts := []planned{
 		trade("a", buy, "ACME", "2026-01-05", "1", "10"),
@@ -267,7 +267,6 @@ func TestPricesFromSnapshotsWinOnTheirDay(t *testing.T) {
 	got := fillPrices(acts, snap)
 	want := []store.SinkPrice{
 		{Instrument: "ACME", Day: "2026-01-05", Price: "10", Currency: "USD"},
-		{Instrument: "ACME", Day: "2026-02-01", Price: "12", Currency: "USD"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)

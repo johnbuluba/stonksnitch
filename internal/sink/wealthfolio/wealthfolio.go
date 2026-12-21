@@ -383,8 +383,10 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 		p.Instrument = "cfd:" + p.Instrument
 		prices = append(prices, p)
 	}
-	prices = fillPrices(p.Activities, prices)
-	if err := c.prices(ctx, acct.ID, prices, mine, instrumentOf); err != nil {
+	// Prices from the trades replace what Wealthfolio made of the same
+	// activities: it prices a share handed out for nothing at 0, which
+	// counts as no price.
+	if err := c.prices(ctx, acct.ID, prices, fillPrices(p.Activities, prices), mine, instrumentOf); err != nil {
 		return res, fmt.Errorf("writing prices: %w", err)
 	}
 	return res, nil
@@ -718,8 +720,8 @@ func manual(x planned) symbol {
 // prices writes the broker's prices of the instruments Wealthfolio prices
 // by hand, so that their holdings are worth what the broker says between
 // trades. A price already there is left as it is.
-func (c *client) prices(ctx context.Context, accountID string, prices []store.SinkPrice, mine string, instrumentOf map[string]string) error {
-	if len(prices) == 0 {
+func (c *client) prices(ctx context.Context, accountID string, prices, fromTrades []store.SinkPrice, mine string, instrumentOf map[string]string) error {
+	if len(prices) == 0 && len(fromTrades) == 0 {
 		return nil
 	}
 	have, err := c.activities(ctx, accountID)
@@ -741,23 +743,28 @@ func (c *client) prices(ctx context.Context, accountID string, prices []store.Si
 		Close    string `json:"close"`
 		Currency string `json:"currency"`
 	}
-	var quotes []quote
-	for _, p := range prices {
-		if id := assets[p.Instrument]; id != "" && p.Price != "" && !strings.HasPrefix(p.Price, "-") && p.Price != "0" {
-			quotes = append(quotes, quote{Symbol: id, Date: p.Day, Close: p.Price, Currency: p.Currency})
+	for _, set := range []struct {
+		prices    []store.SinkPrice
+		overwrite bool
+	}{{prices, false}, {fromTrades, true}} {
+		var quotes []quote
+		for _, p := range set.prices {
+			if id := assets[p.Instrument]; id != "" && p.Price != "" && !strings.HasPrefix(p.Price, "-") && p.Price != "0" {
+				quotes = append(quotes, quote{Symbol: id, Date: p.Day, Close: p.Price, Currency: p.Currency})
+			}
 		}
-	}
-	sort.Slice(quotes, func(i, j int) bool {
-		if quotes[i].Symbol != quotes[j].Symbol {
-			return quotes[i].Symbol < quotes[j].Symbol
-		}
-		return quotes[i].Date < quotes[j].Date
-	})
-	for start := 0; start < len(quotes); start += quoteBatch {
-		batch := quotes[start:min(start+quoteBatch, len(quotes))]
-		if err := c.do(ctx, http.MethodPost, "/api/v1/market-data/quotes/import",
-			map[string]any{"quotes": batch, "overwriteExisting": false}, nil); err != nil {
-			return err
+		sort.Slice(quotes, func(i, j int) bool {
+			if quotes[i].Symbol != quotes[j].Symbol {
+				return quotes[i].Symbol < quotes[j].Symbol
+			}
+			return quotes[i].Date < quotes[j].Date
+		})
+		for start := 0; start < len(quotes); start += quoteBatch {
+			batch := quotes[start:min(start+quoteBatch, len(quotes))]
+			if err := c.do(ctx, http.MethodPost, "/api/v1/market-data/quotes/import",
+				map[string]any{"quotes": batch, "overwriteExisting": set.overwrite}, nil); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
