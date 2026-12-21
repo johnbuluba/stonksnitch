@@ -63,6 +63,11 @@ type Position struct {
 	Quantity   decimal.Decimal
 	Price      decimal.Decimal
 	Currency   string
+	// PriceCurrency is what Price is quoted in, when the broker quotes it
+	// in another currency than Currency, the one the position is valued
+	// in (eToro: a London share's price in pence, its value in dollars).
+	// Empty means Currency.
+	PriceCurrency string
 	// Equity is what the position adds to the account's worth; Exposure
 	// is its notional size. They differ for leveraged positions. Totals
 	// sum Equity, never Exposure.
@@ -115,6 +120,9 @@ type Transaction struct {
 	Quantity   decimal.NullDecimal
 	Price      decimal.NullDecimal
 	Currency   string
+	// PriceCurrency is what Price is quoted in, when that is not Currency;
+	// empty means Currency.
+	PriceCurrency string
 	// Amount is the cash effect, negative when money leaves. For a trade
 	// it is the value of the trade itself; its fee is in Fee, not in the
 	// amount.

@@ -129,6 +129,13 @@ only the admin token can read.
   from, together with the money the copy holds uninvested.
 - **CFDs** have an equity and an exposure; see
   [How to read the figures](/stonksnitch/start/figures/#positions-equity-and-exposure).
+- **Prices are in the listing's currency, values in dollars.** eToro quotes a London
+  share in pence (`GBX`), a Hong Kong one in Hong Kong dollars, and so on, but values every
+  position and trade in the account's dollars. A position's or a trade's `price_currency`
+  says what its price is in; `currency` is the one of its value or amount. For an open
+  position eToro names the currency; for a closed one it is read from the trade's own
+  figures: an exact dollar rate is a dollar line (London has some), otherwise it is the
+  listing's currency.
 - **For a closed position the API gives one total** of what the position was paid and
   charged while it was open. That figure is left out, because the money moved on other
   days; the statement has each payment on its own day.

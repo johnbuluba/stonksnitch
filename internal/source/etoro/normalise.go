@@ -53,6 +53,42 @@ var suffixMarket = map[string]string{
 	"TO": "CA", "IR": "IE", "VI": "AT", "SR": "SA", "EXT": "US", "RTH": "US", "US": "US", "NV": "NL",
 }
 
+// assetCurrency names the currencies eToro gives by number in its answers.
+var assetCurrency = map[string]string{"1": "USD", "2": "EUR", "32": "HKD", "545": "AED", "666": "GBX"}
+
+// homeCurrency is the currency listings of a market are quoted in.
+var homeCurrency = map[string]string{
+	"GB": "GBP", "DE": "EUR", "FR": "EUR", "IT": "EUR", "ES": "EUR", "NL": "EUR", "BE": "EUR", "PT": "EUR", "FI": "EUR",
+	"IE": "EUR", "AT": "EUR", "SE": "SEK", "DK": "DKK", "NO": "NOK", "CH": "CHF", "HK": "HKD", "AE": "AED", "AU": "AUD",
+	"JP": "JPY", "CA": "CAD", "SA": "SAR",
+}
+
+// priceCurrency is what eToro quotes a price in: the currency it names, or
+// else the one the price's rate to dollars fits. A rate of 1 is a dollar
+// line, as London has for some funds; London prices under a tenth of a
+// dollar a unit are pence. Empty when neither says.
+func priceCurrency(id string, rate decimal.Decimal, market string) string {
+	if c, ok := assetCurrency[id]; ok {
+		return c
+	}
+	if market == "US" || market == model.MarketCrypto {
+		return accountCurrency
+	}
+	if !rate.IsPositive() {
+		return ""
+	}
+	if rate.Sub(decimal.NewFromInt(1)).Abs().LessThan(decimal.RequireFromString("0.003")) {
+		return accountCurrency
+	}
+	switch home, ok := homeCurrency[market]; {
+	case market == "GB" && rate.LessThan(decimal.RequireFromString("0.1")):
+		return "GBX"
+	case ok:
+		return home
+	}
+	return ""
+}
+
 // instrumentOf describes an eToro instrument. eToro gives no ISIN; a symbol
 // without an exchange suffix is a US listing.
 func instrumentOf(ins model.Instrument) model.InstrumentRef {
@@ -196,6 +232,8 @@ func position(day time.Time, p map[string]any, copiedFrom string, env source.Env
 		class, form = model.CFD, model.FormContract
 	}
 	ref := instrumentOf(ins)
+	rate, _ := source.Dec(get(pnlObj, "closeConversionRate"))
+	quoted := priceCurrency(get(pnlObj, "assetCurrencyId"), rate, ref.Market)
 	leverage := 1
 	if l, err := source.Dec(get(p, "leverage")); err == nil && l.IsPositive() {
 		leverage = int(l.IntPart())
@@ -210,7 +248,7 @@ func position(day time.Time, p map[string]any, copiedFrom string, env source.Env
 	}
 	recs.Positions = append(recs.Positions, model.Position{
 		Account: accountTrading, Date: day, Key: id, Symbol: ins.Symbol, Name: ins.Name, AssetClass: class,
-		Quantity: units, Price: price, Currency: accountCurrency, Equity: equity, Exposure: exposure,
+		Quantity: units, Price: price, Currency: accountCurrency, PriceCurrency: quoted, Equity: equity, Exposure: exposure,
 		Cost: decimal.NewNullDecimal(invested), UnrealisedPnL: decimal.NewNullDecimal(pnl),
 		Leverage: leverage, Side: side, CopiedFrom: copiedFrom, Instrument: ref, Form: form,
 	})
@@ -218,7 +256,7 @@ func position(day time.Time, p map[string]any, copiedFrom string, env source.Env
 		recs.Transactions = append(recs.Transactions, model.Transaction{
 			Account: accountTrading, ExternalID: id + ":open", Time: when, Type: opened, BrokerType: "open", AssetClass: class,
 			Symbol: ins.Symbol, Name: ins.Name, Quantity: decimal.NewNullDecimal(units), Price: decimal.NewNullDecimal(openRate),
-			Currency: accountCurrency, Amount: decimal.NewNullDecimal(invested.Neg()), Copied: copiedFrom != "", Instrument: ref,
+			Currency: accountCurrency, PriceCurrency: quoted, Amount: decimal.NewNullDecimal(invested.Neg()), Copied: copiedFrom != "", Instrument: ref,
 		})
 	}
 	return equity, nil
@@ -357,8 +395,20 @@ func tradeHistory(body any, env source.Env) (model.Records, error) {
 			openType, closeType = model.Sell, model.Buy
 		}
 		copied := get(t, "parentPositionId") != "" && get(t, "parentPositionId") != "0"
+		ref := instrumentOf(ins)
+		// The history names no currency: what was put in, times the
+		// leverage, is the opening size in dollars, which gives the rate.
+		var rate decimal.Decimal
+		if size := units.Mul(openRate); !size.IsZero() {
+			lev, _ := source.Dec(get(t, "leverage"))
+			if !lev.IsPositive() {
+				lev = decimal.NewFromInt(1)
+			}
+			rate = invested.Mul(lev).Div(size).Abs()
+		}
 		base := model.Transaction{Account: accountTrading, AssetClass: class, Symbol: ins.Symbol, Name: ins.Name,
-			Quantity: decimal.NewNullDecimal(units), Currency: accountCurrency, Copied: copied, Instrument: instrumentOf(ins)}
+			Quantity: decimal.NewNullDecimal(units), Currency: accountCurrency, PriceCurrency: priceCurrency("", rate, ref.Market),
+			Copied: copied, Instrument: ref}
 		open, cls := base, base
 		open.ExternalID, open.Time, open.Type, open.BrokerType = id+":open", opened, openType, "open"
 		open.Price, open.Amount = decimal.NewNullDecimal(openRate), decimal.NewNullDecimal(invested.Neg())

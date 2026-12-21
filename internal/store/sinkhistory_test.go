@@ -115,3 +115,53 @@ func TestSinkPricesAreTheValueOfOneUnit(t *testing.T) {
 		t.Errorf("prices %+v", h.Prices)
 	}
 }
+
+// A price can be quoted in another currency than the value it gives; a
+// row that says nothing of it is priced in its own currency.
+func TestPricesKeepTheCurrencyTheyAreQuotedIn(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 1, 2)
+	london := model.InstrumentRef{Key: "1", Ticker: "XYZ", Market: "GB", Name: "Xyz", Kind: model.Stock}
+	us := model.InstrumentRef{Key: "2", Ticker: "ABC", Market: "US", Name: "Abc", Kind: model.Stock}
+	recs := model.Records{
+		Snapshots: []model.AccountDate{{Account: "a", Date: day}},
+		Positions: []model.Position{
+			{Account: "a", Date: day, Key: "p1", Symbol: "XYZ.L", AssetClass: model.Stock, Quantity: dec("4"), Price: dec("1465.2"),
+				Currency: "USD", PriceCurrency: "GBX", Equity: dec("74.4"), Exposure: dec("74.4"), Leverage: 1, Side: "long",
+				Instrument: london, Form: model.FormAsset},
+			{Account: "a", Date: day, Key: "p2", Symbol: "ABC", AssetClass: model.Stock, Quantity: dec("1"), Price: dec("40"),
+				Currency: "USD", Equity: dec("40"), Exposure: dec("40"), Leverage: 1, Side: "long", Instrument: us, Form: model.FormAsset},
+		},
+		Transactions: []model.Transaction{
+			{Account: "a", ExternalID: "t1", Time: at(2025, 6, 1), Type: model.Buy, AssetClass: model.Stock, Symbol: "XYZ.L",
+				Quantity: ndec("4"), Price: ndec("1400"), Currency: "USD", PriceCurrency: "GBX", Amount: ndec("-71"), Instrument: london},
+			{Account: "a", ExternalID: "t2", Time: at(2025, 6, 2), Type: model.Buy, AssetClass: model.Stock, Symbol: "ABC",
+				Quantity: ndec("1"), Price: ndec("40"), Currency: "USD", Amount: ndec("-40"), Instrument: us},
+		},
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "prices"), 1, recs); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := s.Positions(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := map[string]string{}
+	for _, p := range ps {
+		quoted[p.Symbol] = p.PriceCurrency + "/" + p.Currency
+	}
+	if quoted["XYZ.L"] != "GBX/USD" || quoted["ABC"] != "USD/USD" {
+		t.Errorf("positions: price/value currencies %v", quoted)
+	}
+	xs, _, err := s.Transactions(ctx, TransactionFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted = map[string]string{}
+	for _, x := range xs {
+		quoted[x.ExternalID] = x.PriceCurrency + "/" + x.Currency
+	}
+	if quoted["t1"] != "GBX/USD" || quoted["t2"] != "USD/USD" {
+		t.Errorf("transactions: price/amount currencies %v", quoted)
+	}
+}

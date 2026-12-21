@@ -109,6 +109,13 @@ func TestStatementTradesAreTheTradesTheAPIReports(t *testing.T) {
 		etf.Instrument.Market != "DE" || etf.Instrument.Ticker != "WRLD" || etf.AssetClass != model.ETF {
 		t.Errorf("etf %+v", etf)
 	}
+	// Prices are in what the instrument trades in, as the activity names
+	// it; amounts in the account's dollars.
+	for id, want := range map[string]string{"11:open": "USD", "11:close": "USD", "12:open": "GBX", "12:close": "GBX", "13:open": "EUR"} {
+		if x := byID(t, recs, id); x.PriceCurrency != want || x.Currency != "USD" {
+			t.Errorf("%s: price in %q, amount in %q; want price in %q, amount in USD", id, x.PriceCurrency, x.Currency, want)
+		}
+	}
 	// Nothing says which way position 14 went: left to the API.
 	if recs.Skipped["Open Position of a position whose direction the statement does not give"] != 1 {
 		t.Errorf("skipped %v", recs.Skipped)

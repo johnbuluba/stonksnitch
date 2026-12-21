@@ -15,6 +15,10 @@ var known = map[string]model.Instrument{
 	"1001": {ExternalID: "1001", Symbol: "ACME", Name: "Acme Corp", Type: "Stocks"},
 	"2002": {ExternalID: "2002", Symbol: "WRLD", Name: "World ETF", Type: "ETF"},
 	"3003": {ExternalID: "3003", Symbol: "GOLD", Name: "Gold", Type: "Commodity"},
+	"4004": {ExternalID: "4004", Symbol: "PENC.L", Name: "Pence plc", Type: "Stocks"},
+	"5005": {ExternalID: "5005", Symbol: "DOLL.L", Name: "Dollar Line ETF", Type: "ETF"},
+	"6006": {ExternalID: "6006", Symbol: "EURO.DE", Name: "Euro AG", Type: "Stocks"},
+	"7007": {ExternalID: "7007", Symbol: "0001.HK", Name: "Harbour Ltd", Type: "Stocks"},
 }
 
 func norm(t *testing.T, endpoint, body string) model.Records {
@@ -195,5 +199,51 @@ func TestNormaliseDescribesInstruments(t *testing.T) {
 	}
 	if recs.Positions[0].Form != model.FormAsset || recs.Positions[0].Instrument.Ticker != "ACME" {
 		t.Errorf("share %+v", recs.Positions[0])
+	}
+}
+
+// eToro values every position in dollars but quotes its price in the
+// listing's currency, which it names by number (666 is pence); a position
+// without the number has its currency read from its conversion rate.
+func TestPricesAreInTheListingsCurrency(t *testing.T) {
+	recs := norm(t, "portfolio", `{"clientPortfolio":{"credit":0,"positions":[
+	 {"positionID":41,"instrumentID":4004,"isBuy":true,"amount":12.8,"leverage":1,"units":1,"openRate":1000,"openDateTime":"2026-11-20T15:00:00Z","settlementTypeID":1,
+	  "unrealizedPnL":{"pnL":0,"exposureInAccountCurrency":12.8,"closeRate":1000,"assetCurrencyId":666,"closeConversionRate":0.0128}},
+	 {"positionID":42,"instrumentID":5005,"isBuy":true,"amount":123,"leverage":1,"units":1,"openRate":123,"openDateTime":"2026-11-20T15:00:00Z","settlementTypeID":1,
+	  "unrealizedPnL":{"pnL":0,"exposureInAccountCurrency":123,"closeRate":123,"assetCurrencyId":1,"closeConversionRate":1}},
+	 {"positionID":43,"instrumentID":6006,"isBuy":true,"amount":107,"leverage":1,"units":1,"openRate":100,"openDateTime":"2026-11-20T15:00:00Z","settlementTypeID":1,
+	  "unrealizedPnL":{"pnL":0,"exposureInAccountCurrency":107,"closeRate":100,"closeConversionRate":1.07}},
+	 {"positionID":44,"instrumentID":7007,"isBuy":true,"amount":12.8,"leverage":1,"units":1,"openRate":100,"openDateTime":"2026-11-20T15:00:00Z","settlementTypeID":1,
+	  "unrealizedPnL":{"pnL":0,"exposureInAccountCurrency":12.8,"closeRate":100,"assetCurrencyId":32,"closeConversionRate":0.128}},
+	 {"positionID":45,"instrumentID":1001,"isBuy":true,"amount":40,"leverage":1,"units":1,"openRate":40,"openDateTime":"2026-11-20T15:00:00Z","settlementTypeID":1,
+	  "unrealizedPnL":{"pnL":0,"exposureInAccountCurrency":40,"closeRate":40}}],"mirrors":[]}}`)
+	want := map[string]string{"41": "GBX", "42": "USD", "43": "EUR", "44": "HKD", "45": "USD"}
+	for _, p := range recs.Positions {
+		if p.PriceCurrency != want[p.Key] || p.Currency != "USD" {
+			t.Errorf("position %s (%s): price in %q, value in %q; want price in %q, value in USD", p.Key, p.Symbol, p.PriceCurrency, p.Currency, want[p.Key])
+		}
+	}
+	for _, x := range recs.Transactions {
+		if k := strings.TrimSuffix(x.ExternalID, ":open"); x.PriceCurrency != want[k] {
+			t.Errorf("opening of %s: price in %q, want %q", k, x.PriceCurrency, want[k])
+		}
+	}
+}
+
+// The history names no currency: a trade's own amounts give its rate at
+// opening, which is exactly 1 for a dollar line and otherwise the
+// listing's currency, pence or pounds by size.
+func TestTradeHistoryPricesAreInTheListingsCurrency(t *testing.T) {
+	recs := norm(t, "trade_history", `[
+	 {"positionId":51,"instrumentId":4004,"isBuy":true,"leverage":1,"units":10,"openRate":1000,"openTimestamp":"2025-11-14T12:00:00Z","closeRate":1100,"closeTimestamp":"2026-12-08T15:00:00Z","investment":128,"netProfit":12.8,"fees":0,"parentPositionId":0},
+	 {"positionId":52,"instrumentId":5005,"isBuy":true,"leverage":1,"units":2,"openRate":100,"openTimestamp":"2025-11-14T12:00:00Z","closeRate":110,"closeTimestamp":"2026-12-08T15:00:00Z","investment":200,"netProfit":20,"fees":0,"parentPositionId":0},
+	 {"positionId":53,"instrumentId":6006,"isBuy":true,"leverage":2,"units":2,"openRate":100,"openTimestamp":"2025-11-14T12:00:00Z","closeRate":110,"closeTimestamp":"2026-12-08T15:00:00Z","investment":107,"netProfit":20,"fees":0,"parentPositionId":0},
+	 {"positionId":54,"instrumentId":1001,"isBuy":true,"leverage":1,"units":1,"openRate":40,"openTimestamp":"2025-11-14T12:00:00Z","closeRate":44,"closeTimestamp":"2026-12-08T15:00:00Z","investment":40,"netProfit":4,"fees":0,"parentPositionId":0}]`)
+	want := map[string]string{"51": "GBX", "52": "USD", "53": "EUR", "54": "USD"}
+	for _, x := range recs.Transactions {
+		k := strings.Split(x.ExternalID, ":")[0]
+		if x.PriceCurrency != want[k] || x.Currency != "USD" {
+			t.Errorf("%s: price in %q, amount in %q; want price in %q, amount in USD", x.ExternalID, x.PriceCurrency, x.Currency, want[k])
+		}
 	}
 }

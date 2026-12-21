@@ -460,7 +460,7 @@ func statement(content []byte, env source.Env) (model.Records, error) {
 		h := info[id]
 		x := model.Transaction{
 			Account: accountTrading, ExternalID: id + ":open", Time: h.opened, Type: model.Buy, BrokerType: "open", Currency: accountCurrency,
-			Quantity: decimal.NewNullDecimal(h.units), Price: h.openRate, Amount: decimal.NewNullDecimal(h.invested.Neg()),
+			Quantity: decimal.NewNullDecimal(h.units), Price: h.openRate, PriceCurrency: h.currency, Amount: decimal.NewNullDecimal(h.invested.Neg()),
 			Copied: h.copied, Supplementary: true,
 		}
 		if h.short {
@@ -575,10 +575,10 @@ func statement(content []byte, env source.Env) (model.Records, error) {
 				x.Type = model.Buy
 			}
 			if act.kind == "open" {
-				x.ExternalID, x.BrokerType, x.Price = id+":open", "open", h.openRate
+				x.ExternalID, x.BrokerType, x.Price, x.PriceCurrency = id+":open", "open", h.openRate, h.currency
 				x.Amount = decimal.NewNullDecimal(amount.Neg())
 			} else {
-				x.ExternalID, x.BrokerType, x.Price = id+":close", "close", h.closeRate
+				x.ExternalID, x.BrokerType, x.Price, x.PriceCurrency = id+":close", "close", h.closeRate, h.currency
 			}
 			// The API's ids. A position the statement opens or closes in
 			// more than one row keeps every row.

@@ -301,7 +301,10 @@ type PositionRow struct {
 	Leverage     int     `json:"leverage"`
 	Name         string  `json:"name"`
 	Price        string  `json:"price"`
-	Quantity     string  `json:"quantity"`
+
+	// PriceCurrency what price is quoted in; it can differ from currency, the one equity and exposure are in (eToro quotes a London share in GBX, pence, and values it in USD)
+	PriceCurrency string `json:"price_currency"`
+	Quantity      string `json:"quantity"`
 
 	// Side long or short
 	Side          string  `json:"side"`
@@ -427,12 +430,15 @@ type TransactionRow struct {
 	FeeCurrency string  `json:"fee_currency"`
 
 	// Id the broker's id of the movement
-	Id       string  `json:"id"`
-	Isin     string  `json:"isin"`
-	Name     string  `json:"name"`
-	Price    *string `json:"price"`
-	Quantity *string `json:"quantity"`
-	Symbol   string  `json:"symbol"`
+	Id    string  `json:"id"`
+	Isin  string  `json:"isin"`
+	Name  string  `json:"name"`
+	Price *string `json:"price"`
+
+	// PriceCurrency what price is quoted in; it can differ from currency, the one amount is in
+	PriceCurrency string  `json:"price_currency"`
+	Quantity      *string `json:"quantity"`
+	Symbol        string  `json:"symbol"`
 
 	// Time UTC, RFC 3339
 	Time string `json:"time"`

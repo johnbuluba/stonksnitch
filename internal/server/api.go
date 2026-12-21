@@ -317,7 +317,7 @@ func (s *server) GetPositions(ctx context.Context, req api.GetPositionsRequestOb
 	}
 	return api.GetPositions200JSONResponse{Headers: h, Body: each(rows, func(r store.PositionRow) api.PositionRow {
 		return api.PositionRow{Connection: r.Connection, Account: r.Account, AsOf: r.Day, Symbol: r.Symbol, Isin: r.ISIN, Name: r.Name,
-			AssetClass: r.AssetClass, Side: r.Side, Leverage: r.Leverage, CopiedFrom: r.CopiedFrom, Quantity: r.Quantity, Price: r.Price,
+			AssetClass: r.AssetClass, Side: r.Side, Leverage: r.Leverage, CopiedFrom: r.CopiedFrom, Quantity: r.Quantity, Price: r.Price, PriceCurrency: r.PriceCurrency,
 			Currency: r.Currency, Equity: r.Equity, Exposure: r.Exposure, Cost: r.Cost, UnrealisedPnl: r.UnrealisedPnL,
 			EquityBase: r.EquityBase, ExposureBase: r.ExposureBase}
 	})}, nil
@@ -415,7 +415,7 @@ func (s *server) GetTransactions(ctx context.Context, req api.GetTransactionsReq
 	return api.GetTransactions200JSONResponse{Headers: h, Body: each(rows, func(r store.TransactionRow) api.TransactionRow {
 		return api.TransactionRow{Time: r.Time, Connection: r.Connection, Account: r.Account, Id: r.ExternalID, Type: r.Type,
 			BrokerType: r.BrokerType, AssetClass: r.AssetClass, Symbol: r.Symbol, Isin: r.ISIN, Name: r.Name, Quantity: r.Quantity,
-			Price: r.Price, Currency: r.Currency, Amount: r.Amount, AmountBase: r.AmountBase, Fee: r.Fee, FeeCurrency: r.FeeCurrency,
+			Price: r.Price, PriceCurrency: r.PriceCurrency, Currency: r.Currency, Amount: r.Amount, AmountBase: r.AmountBase, Fee: r.Fee, FeeCurrency: r.FeeCurrency,
 			Copied: r.Copied}
 	})}, nil
 }

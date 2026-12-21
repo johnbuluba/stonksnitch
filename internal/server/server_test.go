@@ -144,7 +144,7 @@ func (d *fakeData) Overview(context.Context, *time.Time) ([]store.OverviewRow, e
 func (d *fakeData) Positions(context.Context, *time.Time) ([]store.PositionRow, error) {
 	return []store.PositionRow{
 		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Symbol: "ACME, Inc", Name: `He said "hi"`, AssetClass: "STOCK", Side: "long", Leverage: 1,
-			Quantity: "2.5", Price: "44.2", Currency: "USD", Equity: "110.5", Exposure: "110.5", Cost: sp("100"), EquityBase: sp("100.45"), ExposureBase: sp("100.45")},
+			Quantity: "2.5", Price: "44.2", PriceCurrency: "GBX", Currency: "USD", Equity: "110.5", Exposure: "110.5", Cost: sp("100"), EquityBase: sp("100.45"), ExposureBase: sp("100.45")},
 		{Connection: "etoro", Account: "trading", Day: "2026-12-17", Symbol: "COIN", AssetClass: "CRYPTO", Side: "long", Leverage: 1,
 			Quantity: "1", Price: "5", Currency: "XYZ", Equity: "5", Exposure: "5"},
 	}, nil
@@ -767,6 +767,9 @@ func TestCSVSaysWhatTheJSONSays(t *testing.T) {
 	var rows []map[string]any
 	if err := json.Unmarshal(f.do("GET", "/api/v1/positions", readToken).Body.Bytes(), &rows); err != nil || len(rows) != 2 {
 		t.Fatalf("json: %v", err)
+	}
+	if rows[0]["price_currency"] != "GBX" || rows[0]["currency"] != "USD" {
+		t.Errorf("a price quoted in pence, valued in dollars: %v", rows[0])
 	}
 	rec := f.do("GET", "/api/v1/positions?format=csv", readToken)
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {

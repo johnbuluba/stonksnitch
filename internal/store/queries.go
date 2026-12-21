@@ -40,19 +40,21 @@ func optionalDay(t *time.Time) any {
 
 // PositionRow is one position of an account's latest snapshot.
 type PositionRow struct {
-	Connection    string  `bun:"connection" json:"connection"`
-	Account       string  `bun:"account_id" json:"account"`
-	Day           string  `bun:"day" json:"as_of"`
-	Symbol        string  `bun:"symbol" json:"symbol"`
-	ISIN          string  `bun:"isin" json:"isin"`
-	Name          string  `bun:"name" json:"name"`
-	AssetClass    string  `bun:"asset_class" json:"asset_class"`
-	Side          string  `bun:"side" json:"side"`
-	Leverage      int     `bun:"leverage" json:"leverage"`
-	CopiedFrom    string  `bun:"copied_from" json:"copied_from"`
-	Quantity      string  `bun:"quantity" json:"quantity"`
-	Price         string  `bun:"price" json:"price"`
-	Currency      string  `bun:"currency" json:"currency"`
+	Connection string `bun:"connection" json:"connection"`
+	Account    string `bun:"account_id" json:"account"`
+	Day        string `bun:"day" json:"as_of"`
+	Symbol     string `bun:"symbol" json:"symbol"`
+	ISIN       string `bun:"isin" json:"isin"`
+	Name       string `bun:"name" json:"name"`
+	AssetClass string `bun:"asset_class" json:"asset_class"`
+	Side       string `bun:"side" json:"side"`
+	Leverage   int    `bun:"leverage" json:"leverage"`
+	CopiedFrom string `bun:"copied_from" json:"copied_from"`
+	Quantity   string `bun:"quantity" json:"quantity"`
+	Price      string `bun:"price" json:"price"`
+	Currency   string `bun:"currency" json:"currency"`
+	// PriceCurrency is what Price is quoted in; Currency is the value's.
+	PriceCurrency string  `bun:"price_currency" json:"price_currency"`
 	Equity        string  `bun:"equity" json:"equity"`
 	Exposure      string  `bun:"exposure" json:"exposure"`
 	Cost          *string `bun:"cost" json:"cost"`
@@ -68,6 +70,7 @@ func (s *Store) Positions(ctx context.Context, asOf *time.Time) ([]PositionRow, 
 	err := s.db.NewRaw(`WITH `+latestDays+`
 		SELECT p.connection, p.account_id, p.day::text AS day, p.symbol, p.isin, p.name, p.asset_class, p.side, p.leverage, p.copied_from,
 			trim_scale(p.quantity)::text AS quantity, trim_scale(p.price)::text AS price, p.currency,
+			coalesce(nullif(p.price_currency, ''), p.currency) AS price_currency,
 			trim_scale(p.equity)::text AS equity, trim_scale(p.exposure)::text AS exposure,
 			trim_scale(p.cost)::text AS cost, trim_scale(p.unrealised_pnl)::text AS unrealised_pnl,
 			round(`+toBase("p.equity", "p.currency", "p.day")+`, 2)::text AS equity_base,
@@ -198,24 +201,26 @@ func (s *Store) ValueHistory(ctx context.Context, from, to time.Time) ([]ValueRo
 
 // TransactionRow is one movement.
 type TransactionRow struct {
-	Time        string  `bun:"ts" json:"time"`
-	Connection  string  `bun:"connection" json:"connection"`
-	Account     string  `bun:"account_id" json:"account"`
-	ExternalID  string  `bun:"external_id" json:"id"`
-	Type        string  `bun:"type" json:"type"`
-	BrokerType  string  `bun:"broker_type" json:"broker_type"`
-	AssetClass  string  `bun:"asset_class" json:"asset_class"`
-	Symbol      string  `bun:"symbol" json:"symbol"`
-	ISIN        string  `bun:"isin" json:"isin"`
-	Name        string  `bun:"name" json:"name"`
-	Quantity    *string `bun:"quantity" json:"quantity"`
-	Price       *string `bun:"price" json:"price"`
-	Currency    string  `bun:"currency" json:"currency"`
-	Amount      *string `bun:"amount" json:"amount"`
-	AmountBase  *string `bun:"amount_base" json:"amount_base"`
-	Fee         *string `bun:"fee" json:"fee"`
-	FeeCurrency string  `bun:"fee_currency" json:"fee_currency"`
-	Copied      bool    `bun:"copied" json:"copied"`
+	Time       string  `bun:"ts" json:"time"`
+	Connection string  `bun:"connection" json:"connection"`
+	Account    string  `bun:"account_id" json:"account"`
+	ExternalID string  `bun:"external_id" json:"id"`
+	Type       string  `bun:"type" json:"type"`
+	BrokerType string  `bun:"broker_type" json:"broker_type"`
+	AssetClass string  `bun:"asset_class" json:"asset_class"`
+	Symbol     string  `bun:"symbol" json:"symbol"`
+	ISIN       string  `bun:"isin" json:"isin"`
+	Name       string  `bun:"name" json:"name"`
+	Quantity   *string `bun:"quantity" json:"quantity"`
+	Price      *string `bun:"price" json:"price"`
+	Currency   string  `bun:"currency" json:"currency"`
+	// PriceCurrency is what Price is quoted in; Currency is the amount's.
+	PriceCurrency string  `bun:"price_currency" json:"price_currency"`
+	Amount        *string `bun:"amount" json:"amount"`
+	AmountBase    *string `bun:"amount_base" json:"amount_base"`
+	Fee           *string `bun:"fee" json:"fee"`
+	FeeCurrency   string  `bun:"fee_currency" json:"fee_currency"`
+	Copied        bool    `bun:"copied" json:"copied"`
 }
 
 // TransactionFilter narrows Transactions; zero values do not filter.
@@ -252,7 +257,8 @@ func (s *Store) Transactions(ctx context.Context, f TransactionFilter) ([]Transa
 			-- learned since, from any broker.
 			CASE WHEN x.asset_class = 'OTHER' AND coalesce(i.kind, '') <> '' THEN i.kind ELSE x.asset_class END AS asset_class,
 			x.symbol, x.isin, x.name, trim_scale(x.quantity)::text AS quantity,
-			trim_scale(x.price)::text AS price, x.currency, trim_scale(x.amount)::text AS amount,
+			trim_scale(x.price)::text AS price, x.currency,
+			coalesce(nullif(x.price_currency, ''), x.currency) AS price_currency, trim_scale(x.amount)::text AS amount,
 			round(`+toBase("x.amount", "x.currency", "(x.ts AT TIME ZONE 'UTC')::date")+`, 2)::text AS amount_base,
 			trim_scale(x.fee)::text AS fee, x.fee_currency, x.copied
 		FROM transactions x LEFT JOIN instruments i ON i.id = x.instrument_id WHERE `+strings.Join(where, " AND ")+`

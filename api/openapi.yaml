@@ -470,7 +470,7 @@ components:
     PositionRow:
       description: "One position on its latest snapshot day."
       type: object
-      required: [connection, account, as_of, symbol, isin, name, asset_class, side, leverage, copied_from, quantity, price, currency, equity, exposure, cost, unrealised_pnl, equity_base, exposure_base]
+      required: [connection, account, as_of, symbol, isin, name, asset_class, side, leverage, copied_from, quantity, price, price_currency, currency, equity, exposure, cost, unrealised_pnl, equity_base, exposure_base]
       properties:
         connection: {type: string}
         account: {type: string}
@@ -484,6 +484,7 @@ components:
         copied_from: {type: string, description: "the trader copied, for a position inside a copied portfolio"}
         quantity: {type: string}
         price: {type: string}
+        price_currency: {type: string, description: "what price is quoted in; it can differ from currency, the one equity and exposure are in (eToro quotes a London share in GBX, pence, and values it in USD)"}
         currency: {type: string}
         equity: {type: string, description: "what the position is worth to the owner, in its currency"}
         exposure: {type: string, description: "the market value it controls, in its currency"}
@@ -526,7 +527,7 @@ components:
     TransactionRow:
       description: "One movement: a trade, dividend, fee, deposit and so on."
       type: object
-      required: [time, connection, account, id, type, broker_type, asset_class, symbol, isin, name, quantity, price, currency, amount, amount_base, fee, fee_currency, copied]
+      required: [time, connection, account, id, type, broker_type, asset_class, symbol, isin, name, quantity, price, price_currency, currency, amount, amount_base, fee, fee_currency, copied]
       properties:
         time: {type: string, description: "UTC, RFC 3339"}
         connection: {type: string}
@@ -540,6 +541,7 @@ components:
         name: {type: string}
         quantity: {type: string, nullable: true}
         price: {type: string, nullable: true}
+        price_currency: {type: string, description: "what price is quoted in; it can differ from currency, the one amount is in"}
         currency: {type: string}
         amount: {type: string, nullable: true, description: "money moved, in currency; negative when paid"}
         amount_base: {type: string, nullable: true, description: "amount, in the base currency, rounded to cents; null when the ECB has no rate for the currency"}
