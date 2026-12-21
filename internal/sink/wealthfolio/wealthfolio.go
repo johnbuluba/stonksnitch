@@ -522,10 +522,11 @@ func instrumentType(class string) string {
 
 // symbols decides how Wealthfolio knows each instrument of the activities:
 // an instrument already used by the sink's activities keeps its asset; one
-// with an ISIN that Wealthfolio's look-up finds is priced from the market;
-// any other is priced by hand, from the broker's prices.
+// Wealthfolio's look-up finds on the right market is priced from the
+// market; any other is priced by hand, from the broker's prices.
 func (c *client) symbols(ctx context.Context, accountID string, add []planned, assets map[string]string) (map[string]symbol, error) {
 	out := map[string]symbol{}
+	byKey := map[string]planned{}
 	var ask []planned
 	for _, x := range add {
 		if x.Instrument == "" {
@@ -539,8 +540,9 @@ func (c *client) symbols(ctx context.Context, accountID string, add []planned, a
 			continue
 		}
 		out[x.Instrument] = manual(x)
-		if x.ISIN != "" && !strings.HasPrefix(x.Instrument, "cfd:") {
+		if lookupSymbol(x) != "" {
 			ask = append(ask, x)
+			byKey[x.Instrument] = x
 		}
 	}
 	for start := 0; start < len(ask); start += lookupBatch {
@@ -556,11 +558,7 @@ func (c *client) symbols(ctx context.Context, accountID string, add []planned, a
 		}
 		cands := make([]candidate, 0, len(batch))
 		for _, x := range batch {
-			sym := x.Ticker
-			if sym == "" {
-				sym = x.ISIN
-			}
-			cands = append(cands, candidate{Key: x.Instrument, AccountID: accountID, Symbol: sym, Currency: quoteCcy(x),
+			cands = append(cands, candidate{Key: x.Instrument, AccountID: accountID, Symbol: lookupSymbol(x), Currency: quoteCcy(x),
 				ISIN: x.ISIN, InstrumentType: instrumentType(x.Class), Name: x.Name})
 		}
 		var res []struct {
@@ -578,16 +576,81 @@ func (c *client) symbols(ctx context.Context, accountID string, add []planned, a
 			return nil, fmt.Errorf("looking up instruments: %w", err)
 		}
 		for _, r := range res {
+			d := r.Draft
+			if d == nil || !fits(byKey[r.Key], d.InstrumentExchangeMic, d.QuoteCcy) {
+				continue
+			}
 			switch {
 			case r.Status == "EXISTING_ASSET" && r.AssetID != "":
 				out[r.Key] = symbol{AssetID: r.AssetID}
-			case r.Status == "AUTO_RESOLVED_NEW_ASSET" && r.Draft != nil && r.Draft.InstrumentSymbol != "" && r.Draft.QuoteCcy != "":
-				out[r.Key] = symbol{Symbol: r.Draft.InstrumentSymbol, Mic: r.Draft.InstrumentExchangeMic, QuoteCcy: r.Draft.QuoteCcy,
-					Type: r.Draft.InstrumentType, Mode: "MARKET"}
+			case r.Status == "AUTO_RESOLVED_NEW_ASSET" && d.InstrumentSymbol != "":
+				out[r.Key] = symbol{Symbol: d.InstrumentSymbol, Mic: d.InstrumentExchangeMic, QuoteCcy: d.QuoteCcy,
+					Type: d.InstrumentType, Mode: "MARKET"}
 			}
 		}
 	}
 	return out, nil
+}
+
+// lookupSymbol is what to ask Wealthfolio's look-up for: the ISIN, else
+// the broker's own symbol (its exchange suffix names the market), else the
+// ticker. Contracts and options are not looked up.
+func lookupSymbol(x planned) string {
+	if strings.HasPrefix(x.Instrument, "cfd:") || strings.HasPrefix(x.Instrument, "ticker:") {
+		return ""
+	}
+	switch {
+	case x.ISIN != "":
+		return x.ISIN
+	case x.BrokerSymbol != "":
+		return x.BrokerSymbol
+	}
+	return x.Ticker
+}
+
+// fits reports whether a listing the look-up found can be the instrument:
+// it must be quoted in the instrument's currency, when stonksnitch knows
+// it, and be on the instrument's market, when both are known. The look-up
+// goes by symbol, so a European fund comes back as an American one with the
+// same ticker.
+func fits(x planned, mic, ccy string) bool {
+	if ccy == "" {
+		return false
+	}
+	if x.InstrumentCurrency != "" && currencyFamily(ccy) != currencyFamily(x.InstrumentCurrency) {
+		return false
+	}
+	country, known := micCountry[strings.ToUpper(mic)]
+	switch {
+	case !known || x.Market == "" || x.Market == model.MarketCrypto:
+		return true
+	case x.Market == model.MarketEurope:
+		return country != "US" && country != "CA"
+	}
+	return country == x.Market
+}
+
+// currencyFamily puts a currency and its minor unit together (GBp is
+// pence of GBP).
+func currencyFamily(c string) string {
+	switch c = strings.ToUpper(c); c {
+	case "GBX":
+		return "GBP"
+	case "ILA":
+		return "ILS"
+	case "ZAC":
+		return "ZAR"
+	}
+	return c
+}
+
+// micCountry is the country of the exchanges Wealthfolio's look-up names.
+var micCountry = map[string]string{
+	"XNAS": "US", "XNYS": "US", "ARCX": "US", "BATS": "US", "XASE": "US", "XNMS": "US", "XNCM": "US", "XNGS": "US", "OTCM": "US",
+	"XLON": "GB", "XETR": "DE", "XFRA": "DE", "XSTU": "DE", "XMUN": "DE", "XBER": "DE", "XDUS": "DE", "XHAM": "DE",
+	"XPAR": "FR", "XAMS": "NL", "XBRU": "BE", "XLIS": "PT", "XMIL": "IT", "XMAD": "ES", "XHEL": "FI", "XSTO": "SE",
+	"XCSE": "DK", "XOSL": "NO", "XSWX": "CH", "XDUB": "IE", "XWBO": "AT", "XHKG": "HK", "XDFM": "AE", "XADS": "AE",
+	"XASX": "AU", "XTKS": "JP", "XTSE": "CA", "XSAU": "SA",
 }
 
 func quoteCcy(x planned) string {
@@ -598,7 +661,9 @@ func quoteCcy(x planned) string {
 }
 
 // manual is an instrument priced by hand: a contract, an option, or one
-// Wealthfolio's look-up does not find.
+// Wealthfolio's look-up does not find on the right market. Its symbol is
+// one no market knows, or Wealthfolio's import would put the activities on
+// a market listing after all.
 func manual(x planned) symbol {
 	sym := x.Ticker
 	if sym == "" {
@@ -607,8 +672,14 @@ func manual(x planned) symbol {
 	if sym == "" {
 		sym = x.Instrument
 	}
-	if strings.HasPrefix(x.Instrument, "cfd:") {
+	switch {
+	case strings.HasPrefix(x.Instrument, "cfd:"):
 		sym += ".CFD"
+	case strings.HasPrefix(x.Instrument, "ticker:"):
+	case x.Market != "":
+		sym += ":" + x.Market
+	default:
+		sym += ":MANUAL"
 	}
 	return symbol{Symbol: strings.ToUpper(sym), QuoteCcy: quoteCcy(x), Type: instrumentType(x.Class), Mode: "MANUAL"}
 }

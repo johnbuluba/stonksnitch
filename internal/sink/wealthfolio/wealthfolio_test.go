@@ -30,8 +30,8 @@ type fakeWealthfolio struct {
 	sessions   map[string]bool
 	logins     int
 	next       int
-	// lookups answers the instrument look-up, by symbol.
-	lookups map[string]string
+	// lookups answers the instrument look-up, by the symbol asked for.
+	lookups map[string]listing
 	quotes  int
 	// expireIn ends every session after that many more requests, as an
 	// hour does in the middle of a long copy.
@@ -43,8 +43,15 @@ type fakeWealthfolio struct {
 	vanish  string
 }
 
+// listing is what the fake's look-up finds for a symbol: a listing on a
+// market, new or already known.
+type listing struct {
+	Symbol, Mic, Ccy string
+	Existing         bool
+}
+
 func newFake() *fakeWealthfolio {
-	return &fakeWealthfolio{sessions: map[string]bool{}, lookups: map[string]string{}}
+	return &fakeWealthfolio{sessions: map[string]bool{}, lookups: map[string]listing{}}
 }
 
 func (f *fakeWealthfolio) id() string { f.next++; return "id-" + strconv.Itoa(f.next) }
@@ -149,9 +156,13 @@ func (f *fakeWealthfolio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		var out []map[string]any
 		for _, c := range body.Candidates {
-			if mic, ok := f.lookups[c.Symbol]; ok {
-				out = append(out, map[string]any{"key": c.Key, "status": "AUTO_RESOLVED_NEW_ASSET",
-					"draft": map[string]string{"instrumentSymbol": c.Symbol, "instrumentExchangeMic": mic, "quoteCcy": "USD", "instrumentType": "EQUITY"}})
+			if l, ok := f.lookups[c.Symbol]; ok {
+				draft := map[string]string{"instrumentSymbol": l.Symbol, "instrumentExchangeMic": l.Mic, "quoteCcy": l.Ccy, "instrumentType": "EQUITY"}
+				if l.Existing {
+					out = append(out, map[string]any{"key": c.Key, "status": "EXISTING_ASSET", "assetId": "asset:" + l.Symbol, "draft": draft})
+				} else {
+					out = append(out, map[string]any{"key": c.Key, "status": "AUTO_RESOLVED_NEW_ASSET", "draft": draft})
+				}
 			} else {
 				out = append(out, map[string]any{"key": c.Key, "status": "NEEDS_FIXING"})
 			}
@@ -251,7 +262,8 @@ func sample() store.SinkHistory {
 
 func TestACopyWritesOnlyWhatChanged(t *testing.T) {
 	f := newFake()
-	f.lookups["ACME"] = "XNYS"
+	// With an ISIN, the look-up asks for the ISIN.
+	f.lookups["US0000000001"] = listing{Symbol: "ACME", Mic: "XNYS", Ccy: "USD"}
 	srv := httptest.NewServer(f)
 	defer srv.Close()
 	h := &history{h: map[string]store.SinkHistory{"broker": sample()}}
@@ -270,7 +282,7 @@ func TestACopyWritesOnlyWhatChanged(t *testing.T) {
 	if a := bySource["broker:A1:b1"]; a.Symbol != "ACME" || a.ExchangeMic != "XNYS" || a.QuoteMode != "MARKET" {
 		t.Errorf("a listed share: %+v", a)
 	}
-	if a := bySource["broker:A1:b2"]; a.QuoteMode != "MANUAL" || a.Symbol != "OBSC" {
+	if a := bySource["broker:A1:b2"]; a.QuoteMode != "MANUAL" || a.Symbol != "OBSC:MANUAL" {
 		t.Errorf("a share the look-up does not find is priced by hand: %+v", a)
 	}
 	if a := bySource["broker:A1:p1"]; a.ActivityType != deposit || a.Amount != "1000" || a.Symbol != "" {
@@ -401,5 +413,66 @@ func TestChangedActivitiesAreRemovedInBulk(t *testing.T) {
 	}
 	if f.deletes != 1 {
 		t.Errorf("%d delete requests for 60 changed activities, want 1", f.deletes)
+	}
+}
+
+// shares returns a connection holding one share of each instrument given.
+func shares(rows ...store.SinkRow) store.SinkHistory {
+	var out []store.SinkRow
+	for i, r := range rows {
+		r.ExternalID, r.Account, r.Time, r.Type = "b"+strconv.Itoa(i), "A1", "2025-03-04T10:00:00Z", model.Buy
+		r.AssetClass, r.Currency, r.Quantity, r.Amount = model.Stock, "USD", s("1"), s("-10")
+		out = append(out, r)
+	}
+	return store.SinkHistory{Rows: out}
+}
+
+// importedAs copies the history and returns each instrument's activity by
+// its broker symbol.
+func importedAs(t *testing.T, f *fakeWealthfolio, h store.SinkHistory) map[string]stored {
+	t.Helper()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	if _, err := (Wealthfolio{}).PushHistory(ctx, cfgFor(srv.URL), &history{h: map[string]store.SinkHistory{"broker": h}},
+		[]sink.Account{{Connection: "broker", To: "Broker"}}); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]stored{}
+	for _, a := range f.activities {
+		for _, r := range h.Rows {
+			if a.SourceRecordID == "broker:A1:"+r.ExternalID {
+				out[r.BrokerSymbol] = a
+			}
+		}
+	}
+	return out
+}
+
+// Wealthfolio's look-up goes by symbol: a European share that shares its
+// ticker with an American one comes back as the American one.
+func TestAListingInTheWrongCurrencyOrCountryIsNotTaken(t *testing.T) {
+	f := newFake()
+	robo := store.SinkRow{Instrument: "IE0000000009", ISIN: "IE0000000009", Ticker: "ROBO", BrokerSymbol: "ROBO", InstrumentCurrency: "EUR"}
+	rr := store.SinkRow{Instrument: "RR:GB", Ticker: "RR", Market: "GB", BrokerSymbol: "RR.L"}
+	ok := store.SinkRow{Instrument: "VOD:GB", Ticker: "VOD", Market: "GB", BrokerSymbol: "VOD.L"}
+	us := store.SinkRow{Instrument: "NVDA:US", Ticker: "NVDA", Market: "US", BrokerSymbol: "NVDA"}
+	f.lookups["IE0000000009"] = listing{Symbol: "ROBO", Mic: "ARCX", Ccy: "USD", Existing: true}
+	f.lookups["RR.L"] = listing{Symbol: "RR", Mic: "XNAS", Ccy: "USD"}
+	f.lookups["VOD.L"] = listing{Symbol: "VOD", Mic: "XLON", Ccy: "GBp"}
+	f.lookups["NVDA"] = listing{Symbol: "NVDA", Mic: "XNAS", Ccy: "USD", Existing: true}
+
+	got := importedAs(t, f, shares(robo, rr, ok, us))
+	if a := got["ROBO"]; a.AssetID == "asset:ROBO" || a.QuoteMode != "MANUAL" || a.Symbol != "ROBO:MANUAL" {
+		t.Errorf("a EUR fund found as a USD one is priced by hand: %+v", a)
+	}
+	if a := got["RR.L"]; a.QuoteMode != "MANUAL" || a.Symbol != "RR:GB" {
+		t.Errorf("a London share found in New York is priced by hand: %+v", a)
+	}
+	// Without an ISIN, the broker's own symbol finds the listing.
+	if a := got["VOD.L"]; a.QuoteMode != "MARKET" || a.Symbol != "VOD" || a.ExchangeMic != "XLON" || a.QuoteCcy != "GBp" {
+		t.Errorf("a London share found in London: %+v", a)
+	}
+	if a := got["NVDA"]; a.AssetID != "asset:NVDA" {
+		t.Errorf("an American share Wealthfolio already knows: %+v", a)
 	}
 }

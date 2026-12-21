@@ -34,11 +34,20 @@ taken again: the amount already is what reached or left the account.
 
 ### Instruments
 
-Each share or ETF with an ISIN is looked up in Wealthfolio, which finds its listing
-and prices it from the market. Anything else is an instrument priced by hand: one the
-look-up doesn't find, an option, and every CFD. A CFD is an instrument of its own,
-apart from the company's shares, named after the ticker with `.CFD` added. Instruments
-priced by hand get the broker's prices from the days stonksnitch saw them held.
+Each share or ETF is looked up in Wealthfolio, which finds its listing and prices it
+from the market. The look-up asks for the ISIN when the broker gives one, and otherwise
+for the broker's own symbol, whose exchange suffix names the market (`RR.L` is in
+London). Wealthfolio's look-up goes by symbol, so a listing is only taken when it is on
+the instrument's market and quoted in its currency, as far as stonksnitch knows them: a
+European fund isn't taken for the American one with the same ticker.
+
+Anything else is an instrument priced by hand: one the look-up doesn't find on the right
+market, an option, and every CFD. Its symbol is one no market knows, the ticker with the
+market added (`RR:GB`), so that Wealthfolio doesn't put it on a market listing after
+all. A CFD is an instrument of its own, apart from the company's shares, named after the
+ticker with `.CFD` added. Instruments priced by hand get the broker's value of one unit
+on the days stonksnitch saw them held, in the currency of that value. (eToro quotes a
+London share in pence but values it in dollars; the dollars are what count.)
 
 Once an instrument is on Wealthfolio's books, it stays on the same one: a later look-up
 that finds a different listing does not move it.

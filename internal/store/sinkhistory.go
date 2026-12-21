@@ -27,7 +27,11 @@ type SinkRow struct {
 	Instrument string `bun:"instrument"`
 	ISIN       string `bun:"isin"`
 	Ticker     string `bun:"ticker"`
-	Name       string `bun:"name"`
+	// Market is the country of the listing, as model.InstrumentRef has it.
+	Market string `bun:"market"`
+	// BrokerSymbol is the symbol as the broker spells it (VOD.L).
+	BrokerSymbol string `bun:"broker_symbol"`
+	Name         string `bun:"name"`
 	// InstrumentCurrency is the currency the instrument is quoted in, when
 	// known.
 	InstrumentCurrency string  `bun:"instrument_currency"`
@@ -40,7 +44,9 @@ type SinkRow struct {
 	Copied             bool    `bun:"copied"`
 }
 
-// SinkPrice is an instrument's price on a day, as a broker valued a holding.
+// SinkPrice is an instrument's price on a day, as a broker valued a
+// holding: the value of one unit, in the currency of the value. (A broker
+// can quote the price itself in another currency than the value.)
 type SinkPrice struct {
 	Instrument string `bun:"instrument"`
 	Day        string `bun:"day"`
@@ -93,6 +99,7 @@ func (s *Store) SinkHistory(ctx context.Context, connection string) (SinkHistory
 				CASE WHEN x.asset_class = 'OTHER' AND coalesce(i.kind, '') <> '' THEN i.kind ELSE x.asset_class END AS asset_class,
 				`+instrumentKey+` AS instrument,
 				coalesce(nullif(i.isin, ''), x.isin) AS isin, coalesce(nullif(i.ticker, ''), x.symbol) AS ticker,
+				coalesce(i.market, '') AS market, x.symbol AS broker_symbol,
 				coalesce(nullif(i.name, ''), x.name) AS name, coalesce(i.currency, '') AS instrument_currency,
 				trim_scale(x.quantity)::text AS quantity, trim_scale(x.price)::text AS price, x.currency,
 				trim_scale(x.amount)::text AS amount, trim_scale(x.fee)::text AS fee, x.fee_currency, x.copied
@@ -131,7 +138,7 @@ func (s *Store) SinkHistory(ctx context.Context, connection string) (SinkHistory
 		}
 		return tx.NewRaw(`
 			SELECT DISTINCT ON (instrument, p.day) `+instrumentKey+` AS instrument, p.day::text AS day,
-				trim_scale(p.price)::text AS price, p.currency
+				trim_scale(round(p.equity / p.quantity, 8))::text AS price, p.currency
 			FROM position_snapshots p JOIN instruments i ON i.id = p.instrument_id
 			WHERE p.connection = ? AND p.form = 'asset' AND p.quantity <> 0 AND (`+instrumentKey+`) <> ''
 			ORDER BY instrument, p.day, p.account_id, p.position_key`, connection).Scan(ctx, &h.Prices)

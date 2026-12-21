@@ -26,7 +26,7 @@ func TestSinkHistoryReadsRowsCashAndPricesOfOneConnection(t *testing.T) {
 		},
 		Cash: []model.Cash{{Account: "a", Date: day, Currency: "USD", Bucket: model.BucketAvailable, Amount: dec("100")}},
 		Transactions: []model.Transaction{
-			{Account: "a", ExternalID: "t2", Time: at(2025, 6, 1), Type: model.Buy, AssetClass: model.Stock, Symbol: "XYZ",
+			{Account: "a", ExternalID: "t2", Time: at(2025, 6, 1), Type: model.Buy, AssetClass: model.Stock, Symbol: "XYZ.L",
 				Quantity: ndec("3"), Price: ndec("1.5"), Currency: "GBP", Amount: ndec("-4.5"), Instrument: unlisted},
 			{Account: "a", ExternalID: "t1", Time: at(2025, 5, 1), Type: model.Buy, AssetClass: model.Stock, Symbol: "ABC",
 				Quantity: ndec("2"), Price: ndec("40"), Currency: "USD", Amount: ndec("-80"), Fee: ndec("1"), FeeCurrency: "USD",
@@ -55,7 +55,7 @@ func TestSinkHistoryReadsRowsCashAndPricesOfOneConnection(t *testing.T) {
 		t.Errorf("first %+v", first)
 	}
 	// Without an ISIN, the ticker and the market name the instrument.
-	if second.Instrument != "XYZ:GB" || second.ISIN != "" || second.Name != "Xyz" {
+	if second.Instrument != "XYZ:GB" || second.ISIN != "" || second.Name != "Xyz" || second.Market != "GB" || second.BrokerSymbol != "XYZ.L" {
 		t.Errorf("second %+v", second)
 	}
 	if cash.Type != model.Deposit || cash.Instrument != "" {
@@ -88,5 +88,30 @@ func TestSinkHistoryOfAConnectionWithoutSnapshots(t *testing.T) {
 	h, err := s.SinkHistory(ctx, "c")
 	if err != nil || h.Day != "" || h.Cash != nil || len(h.Rows) != 0 {
 		t.Fatalf("%+v %v", h, err)
+	}
+}
+
+// A broker can give the price in the listing's currency and the value in
+// the account's (eToro: pence and dollars): the price a sink gets is the
+// value of one unit, in the currency of the value.
+func TestSinkPricesAreTheValueOfOneUnit(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 1, 2)
+	london := model.InstrumentRef{Key: "1", Ticker: "XYZ", Market: "GB", Name: "Xyz", Kind: model.Stock}
+	recs := model.Records{
+		Snapshots: []model.AccountDate{{Account: "a", Date: day}},
+		Positions: []model.Position{{Account: "a", Date: day, Key: "p1", Symbol: "XYZ.L", AssetClass: model.Stock,
+			Quantity: dec("4"), Price: dec("1465.2"), Currency: "USD", Equity: dec("74.4"), Exposure: dec("74.4"),
+			Leverage: 1, Side: "long", Instrument: london, Form: model.FormAsset}},
+	}
+	if err := s.ApplyRecords(ctx, "c", rawDoc(t, s, "c", "sink"), 1, recs); err != nil {
+		t.Fatal(err)
+	}
+	h, err := s.SinkHistory(ctx, "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Prices) != 1 || h.Prices[0] != (SinkPrice{Instrument: "XYZ:GB", Day: "2026-01-02", Price: "18.6", Currency: "USD"}) {
+		t.Errorf("prices %+v", h.Prices)
 	}
 }

@@ -39,7 +39,11 @@ type planned struct {
 	Instrument string
 	ISIN       string
 	Ticker     string
-	Name       string
+	// Market is the country of the listing; BrokerSymbol the symbol as the
+	// broker spells it (VOD.L).
+	Market       string
+	BrokerSymbol string
+	Name         string
 	// Class is the stonksnitch asset class.
 	Class string
 	// InstrumentCurrency is what the instrument is quoted in, when known.
@@ -88,7 +92,7 @@ func planHistory(rows []store.SinkRow) plan {
 	add := func(a planned) { p.Activities = append(p.Activities, a) }
 	for _, r := range rows {
 		base := planned{Key: r.Account + ":" + r.ExternalID, Instrument: r.Instrument, ISIN: r.ISIN, Ticker: r.Ticker,
-			Name: r.Name, Class: r.AssetClass, InstrumentCurrency: r.InstrumentCurrency, Date: r.Time,
+			Market: r.Market, BrokerSymbol: r.BrokerSymbol, Name: r.Name, Class: r.AssetClass, InstrumentCurrency: r.InstrumentCurrency, Date: r.Time,
 			Currency: r.Currency, Copied: r.Copied, Note: r.BrokerType}
 		if r.AssetClass == model.CFD && base.Instrument != "" {
 			// A contract is not the shares: it must not add to their holding.
