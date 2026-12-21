@@ -301,10 +301,14 @@ func resolve(secretEnv, settings, environ map[string]string, problem func(string
 		}
 		// Pasted keys often end in a newline.
 		value := strings.TrimSpace(environ[variable])
-		switch value {
-		case "":
+		switch {
+		case value == "" && !conventionalName.MatchString(variable):
+			// It may be the key itself, one that looks like a name.
+			problem(fmt.Sprintf("secret %s: the environment variable it names is not set; it must name a variable that holds the key, "+
+				"not be the key itself", name))
+		case value == "":
 			problem(fmt.Sprintf("secret %s: environment variable %s is not set", name, variable))
-		case Placeholder:
+		case value == Placeholder:
 			problem(fmt.Sprintf("secret %s: environment variable %s still has the placeholder value", name, variable))
 		default:
 			secrets[name] = value
@@ -331,6 +335,10 @@ var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // envName is what the name of an environment variable looks like.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// conventionalName is how environment variables are named: upper case, not
+// too long. A name that is not may be a key pasted in its place.
+var conventionalName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 
 // pastedKeys are the values under secrets: that are not names of
 // variables, likely keys pasted there by mistake.

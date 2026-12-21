@@ -98,6 +98,19 @@ func TestUnsetSecretMarksConnection(t *testing.T) {
 	}
 }
 
+// A key pasted where the name of its variable belongs, that happens to
+// look like a name, is not repeated in the problem: the problem is shown
+// in the log and on the page.
+func TestAPastedKeyIsNotRepeated(t *testing.T) {
+	key := "x7Qm2LkP9vRt4WnZ8sYb3HcJ6dFg1AeU"
+	conf := "connections:\n  - name: t212\n    kind: trading212\n    secrets: {api_key: " + key + "}\n"
+	cfg := mustLoad(t, conf, dbEnv)
+	p := cfg.Connections[0].Problem
+	if p == "" || strings.Contains(p, key) {
+		t.Errorf("problem %q", p)
+	}
+}
+
 func TestStructuralErrorsAreFatal(t *testing.T) {
 	conn := func(name, extra string) string {
 		return "connections:\n  - name: " + name + "\n    kind: ibkr\n" + extra
