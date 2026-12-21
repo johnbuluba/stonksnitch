@@ -40,6 +40,24 @@ func count(t *testing.T, s *Store, table, where string, args ...any) int {
 	return n
 }
 
+// An earlier day of a document is written without the document being
+// done: that waits for its last day.
+func TestApplyDayLeavesTheDocumentToDo(t *testing.T) {
+	s := testStore(t)
+	day := date(2026, 12, 16)
+	id := rawDoc(t, s, "c", "1")
+	recs := model.Records{Snapshots: []model.AccountDate{{Account: "a", Date: day}}, Positions: []model.Position{pos("a", day, "AAA", "100")}}
+	if err := s.ApplyDay(ctx, "c", id, recs); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, "position_snapshots", "day = ?", "2026-12-16"); n != 1 {
+		t.Errorf("%d positions written, want 1", n)
+	}
+	if n := count(t, s, "normalised_documents", "raw_id = ?", id); n != 0 {
+		t.Errorf("the document is noted as normalised after an earlier day")
+	}
+}
+
 func TestApplyRecordsReplacesTheSnapshotOfADay(t *testing.T) {
 	s := testStore(t)
 	day := date(2026, 12, 17)

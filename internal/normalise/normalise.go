@@ -47,6 +47,7 @@ type DB interface {
 	Unnormalised(ctx context.Context, version, limit int) ([]store.RawRef, error)
 	GetRaw(ctx context.Context, id int64) (*store.RawDocument, error)
 	ApplyRecords(ctx context.Context, connection string, rawID int64, version int, recs model.Records) error
+	ApplyDay(ctx context.Context, connection string, rawID int64, recs model.Records) error
 	MarkNormaliseError(ctx context.Context, rawID int64, version int, errText string) error
 	Instruments(ctx context.Context, connection string) (map[string]model.Instrument, error)
 	HadHoldings(ctx context.Context, connection, account string, on time.Time, days int) (bool, error)
@@ -298,12 +299,14 @@ func (r *Runner) one(ctx context.Context, ref store.RawRef, cache map[string]map
 				return permanent{err}
 			}
 			old = model.Records{Snapshots: old.Snapshots, Positions: old.Positions, Cash: old.Cash, Totals: old.Totals, Empty: old.Empty}
-			if err := r.apply(ctx, ref, old); err != nil {
+			// The document is done once its last day is written: stopped
+			// before that, it is read again and the days left are written.
+			if err := r.apply(ctx, ref, old, false); err != nil {
 				return err
 			}
 		}
 	}
-	if err := r.apply(ctx, ref, recs); err != nil {
+	if err := r.apply(ctx, ref, recs, true); err != nil {
 		return err
 	}
 	for _, i := range recs.Instruments {
@@ -316,8 +319,9 @@ func (r *Runner) one(ctx context.Context, ref store.RawRef, cache map[string]map
 	return nil
 }
 
-// apply writes what one reading of a document yielded.
-func (r *Runner) apply(ctx context.Context, ref store.RawRef, recs model.Records) error {
+// apply writes what one reading of a document yielded; the last one notes
+// the document as normalised.
+func (r *Runner) apply(ctx context.Context, ref store.RawRef, recs model.Records, last bool) error {
 	// An empty portfolio is also what a broker answers when its backend
 	// is down. For an account that held something in the last days it is
 	// not believed yet: that account keeps its last snapshot, the rest of
@@ -347,6 +351,9 @@ func (r *Runner) apply(ctx context.Context, ref store.RawRef, recs model.Records
 	}
 	for i := range recs.Transactions {
 		r.pin(ref.Connection, &recs.Transactions[i].Instrument)
+	}
+	if !last {
+		return r.db.ApplyDay(ctx, ref.Connection, ref.ID, recs)
 	}
 	return r.db.ApplyRecords(ctx, ref.Connection, ref.ID, Version, recs)
 }

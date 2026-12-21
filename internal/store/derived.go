@@ -28,6 +28,17 @@ func dayArg(t time.Time) string { return t.UTC().Format(time.DateOnly) }
 // as normalised, all or nothing. The snapshots the document describes
 // replace what was stored for those account-days.
 func (s *Store) ApplyRecords(ctx context.Context, connection string, rawID int64, version int, recs model.Records) error {
+	return s.applyRecords(ctx, connection, rawID, version, true, recs)
+}
+
+// ApplyDay writes what one raw document yielded for one of the earlier
+// days it was received on, as ApplyRecords does, without noting the
+// document as normalised: that waits for its last day.
+func (s *Store) ApplyDay(ctx context.Context, connection string, rawID int64, recs model.Records) error {
+	return s.applyRecords(ctx, connection, rawID, 0, false, recs)
+}
+
+func (s *Store) applyRecords(ctx context.Context, connection string, rawID int64, version int, mark bool, recs model.Records) error {
 	// Positions and cash may only be written for the account-days the
 	// document declares as snapshots: those are emptied first, so a replay
 	// replaces them. Anything else would pile up on every replay.
@@ -147,6 +158,9 @@ func (s *Store) ApplyRecords(ctx context.Context, connection string, rawID int64
 				connection, i.ExternalID, i.Symbol, i.Name, i.Type); err != nil {
 				return fmt.Errorf("instrument %s: %w", i.ExternalID, err)
 			}
+		}
+		if !mark {
+			return nil
 		}
 		return markNormalised(ctx, tx, rawID, version, true, "", recs.Unknown)
 	})

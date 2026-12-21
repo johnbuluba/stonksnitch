@@ -84,6 +84,8 @@ type fakeDB struct {
 	locked    bool
 	flags     []bool // every SetRebuilding call
 	unwritten map[int64][]time.Time
+	// failAt fails the write with this number (from 1), the database away.
+	failAt, writes int
 }
 
 func newDB(docs ...store.RawDocument) *fakeDB {
@@ -127,11 +129,28 @@ func (d *fakeDB) Ping(context.Context) error {
 	}
 	return nil
 }
-func (d *fakeDB) ApplyRecords(_ context.Context, _ string, id int64, _ int, recs model.Records) error {
+
+// write is one write of records; it fails as failAt and applyErr say.
+func (d *fakeDB) write(recs model.Records) error {
+	d.writes++
+	if d.failAt != 0 && d.writes == d.failAt {
+		d.down = true
+		return errors.New("connection refused")
+	}
 	if d.applyErr != nil {
 		return d.applyErr
 	}
-	d.done[id], d.applied, d.order = "ok", append(d.applied, recs), append(d.order, id)
+	d.applied = append(d.applied, recs)
+	return nil
+}
+func (d *fakeDB) ApplyDay(_ context.Context, _ string, _ int64, recs model.Records) error {
+	return d.write(recs)
+}
+func (d *fakeDB) ApplyRecords(_ context.Context, _ string, id int64, _ int, recs model.Records) error {
+	if err := d.write(recs); err != nil {
+		return err
+	}
+	d.done[id], d.order = "ok", append(d.order, id)
 	for _, i := range recs.Instruments {
 		d.ins[i.ExternalID] = i
 	}
@@ -381,5 +400,28 @@ func TestChangedPinsRebuild(t *testing.T) {
 	r.SetPins(nil)
 	if _, err := r.Run(ctx); err != nil || db.resets != 2 || db.meta[metaVersion] != current {
 		t.Errorf("pins removed: %d resets, meta %v, %v", db.resets, db.meta, err)
+	}
+}
+
+// A document that speaks for several days is done only once every day is
+// written: stopped in between, it is read again.
+func TestADocumentStoppedBetweenItsDaysIsNotDone(t *testing.T) {
+	doc := raw("e", "dated")
+	doc.LastSeenAt = time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
+	db := newDB(doc)
+	db.unwritten = map[int64][]time.Time{1: {
+		time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC),
+	}}
+	db.failAt = 2
+	if _, err := runner(db).Run(ctx); err == nil {
+		t.Fatal("want the database error")
+	}
+	if _, ok := db.done[1]; ok {
+		t.Fatalf("the document is marked %q after one of its three days", db.done[1])
+	}
+	db.down, db.failAt = false, 0
+	if res, err := runner(db).Run(ctx); err != nil || res.Documents != 1 || db.done[1] != "ok" {
+		t.Errorf("read again: %+v, %v, %v", res, err, db.done)
 	}
 }
