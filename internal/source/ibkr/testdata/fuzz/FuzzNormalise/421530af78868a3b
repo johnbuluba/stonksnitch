@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("<FlexQueryResponse><FlexStatements><FlexStatement><OpenPositions><A fxRateToBase=\"0\"reportDate=\"00000101\"position=\"0\"markPrice=\"0\"positionValue=\"0\"/></OpenPositions></FlexStatement></FlexStatements></FlexQueryResponse>")

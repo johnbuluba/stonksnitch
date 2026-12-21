@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("<FlexQueryResponse><FlexStatements><FlexStatement><CashTransactions><A amount=\"0\"/></CashTransactions></FlexStatement></FlexStatements></FlexQueryResponse>")
