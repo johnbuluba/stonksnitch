@@ -53,6 +53,9 @@ cosign verify ghcr.io/johnbuluba/stonksnitch:X.Y.Z \
 gh attestation verify oci://ghcr.io/johnbuluba/stonksnitch:X.Y.Z --repo johnbuluba/stonksnitch
 ```
 
+Use cosign 3 or newer. The signatures are stored the way cosign 3 writes them, and
+cosign 2 answers "no signatures found" for them.
+
 The chart is verified the same way under `ghcr.io/johnbuluba/charts/stonksnitch:X.Y.Z`.
 Flux does it with `verify.provider: cosign` on the `OCIRepository`.
 
