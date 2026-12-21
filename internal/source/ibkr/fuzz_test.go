@@ -13,10 +13,8 @@ import (
 // normaliser: it must never panic, must give the same records twice, and
 // what it gives must keep the model's rules.
 //
-// Under STONKSNITCH_FUZZ_STRICT=1, the third seed shows that transactions
-// come back in a different order from run to run (corporate actions and
-// transfers are read in map order), and the saved inputs in
-// testdata/fuzz show a statement with no accountId or toDate read into
+// Under STONKSNITCH_FUZZ_STRICT=1, the saved inputs in testdata/fuzz show
+// a statement with no accountId or toDate read into
 // records with no account, a zero time, or a side that is not long or short.
 func FuzzNormalise(f *testing.F) {
 	f.Add([]byte(fullStatement))

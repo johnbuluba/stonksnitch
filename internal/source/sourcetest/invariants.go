@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"sort"
 	"time"
 
 	"github.com/johnbuluba/stonksnitch/internal/model"
@@ -106,25 +105,18 @@ func Check(recs model.Records) []string {
 }
 
 // Twice normalises doc twice and reports any difference: a normaliser must
-// be a pure function of the document and Env. Unless Strict, the order of
-// transactions is not compared: they are stored by their id, and the IBKR
-// normaliser reads corporate actions and transfers in map order.
+// be a pure function of the document and Env, down to the order of what it
+// gives.
 func Twice(n source.Normaliser, doc source.Stored, env source.Env) (model.Records, string, error) {
 	a, errA := n.Normalise(doc, env)
 	b, errB := n.Normalise(doc, env)
 	if fmt.Sprint(errA) != fmt.Sprint(errB) {
 		return a, fmt.Sprintf("errors differ: %v / %v", errA, errB), errA
 	}
-	if Strict && !reflect.DeepEqual(a, b) || !reflect.DeepEqual(byID(a), byID(b)) {
+	if !reflect.DeepEqual(a, b) {
 		return a, fmt.Sprintf("records differ:\n%+v\n%+v", a, b), errA
 	}
 	return a, "", errA
-}
-
-func byID(r model.Records) model.Records {
-	r.Transactions = append([]model.Transaction(nil), r.Transactions...)
-	sort.SliceStable(r.Transactions, func(i, j int) bool { return r.Transactions[i].ExternalID < r.Transactions[j].ExternalID })
-	return r
 }
 
 // Fetched is when the documents fuzzed were fetched.
