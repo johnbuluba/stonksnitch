@@ -383,6 +383,7 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 		p.Instrument = "cfd:" + p.Instrument
 		prices = append(prices, p)
 	}
+	prices = fillPrices(p.Activities, prices)
 	if err := c.prices(ctx, acct.ID, prices, mine, instrumentOf); err != nil {
 		return res, fmt.Errorf("writing prices: %w", err)
 	}

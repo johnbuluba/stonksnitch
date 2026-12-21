@@ -1,10 +1,12 @@
 package wealthfolio
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/johnbuluba/stonksnitch/internal/model"
 	"github.com/johnbuluba/stonksnitch/internal/store"
+	"github.com/shopspring/decimal"
 )
 
 func s(v string) *string { return &v }
@@ -228,5 +230,46 @@ func TestOptionsWithoutAnInstrumentAreTheirTicker(t *testing.T) {
 	eq(t, "expiry amount", got(t, p, "A1:o2").Amount.String(), "0")
 	if p.Skipped["trade without instrument"] != 1 || p.Skipped["not understood (other)"] != 1 {
 		t.Errorf("skipped %v", p.Skipped)
+	}
+}
+
+func trade(key, typ, in, day, qty, unit string) planned {
+	return planned{Key: key, Type: typ, Instrument: in, Date: day + "T12:00:00Z", Currency: "USD",
+		Quantity: decimal.RequireFromString(qty), UnitPrice: decimal.RequireFromString(unit)}
+}
+
+// Shares handed out for nothing and sold before any snapshot saw them have
+// no daily price; the broker's own trade prices stand in, and the first one
+// reaches back to the day they arrived.
+func TestPricesFromTradesFillWhatTheSnapshotsMiss(t *testing.T) {
+	acts := []planned{
+		trade("a", buy, "XYZ:GB", "2025-12-09", "0.02", "0"),
+		trade("b", sell, "XYZ:GB", "2026-03-19", "0.02", "15.36"),
+	}
+	got := fillPrices(acts, nil)
+	want := []store.SinkPrice{
+		{Instrument: "XYZ:GB", Day: "2025-12-09", Price: "15.36", Currency: "USD"},
+		{Instrument: "XYZ:GB", Day: "2026-03-19", Price: "15.36", Currency: "USD"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// A snapshot's price wins on its day; trades fill the days before.
+func TestPricesFromSnapshotsWinOnTheirDay(t *testing.T) {
+	acts := []planned{
+		trade("a", buy, "ACME", "2026-01-05", "1", "10"),
+		trade("b", buy, "ACME", "2026-02-01", "1", "11"),
+		{Key: "d", Type: dividend, Instrument: "ACME", Date: "2025-12-31T00:00:00Z", Currency: "USD"},
+	}
+	snap := []store.SinkPrice{{Instrument: "ACME", Day: "2026-02-01", Price: "12", Currency: "USD"}}
+	got := fillPrices(acts, snap)
+	want := []store.SinkPrice{
+		{Instrument: "ACME", Day: "2026-01-05", Price: "10", Currency: "USD"},
+		{Instrument: "ACME", Day: "2026-02-01", Price: "12", Currency: "USD"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
 	}
 }

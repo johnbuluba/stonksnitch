@@ -295,9 +295,10 @@ func TestACopyWritesOnlyWhatChanged(t *testing.T) {
 	if a := bySource["broker:A1:p1"]; a.ActivityType != deposit || a.Amount != "1000" || a.Symbol != "" {
 		t.Errorf("a deposit: %+v", a)
 	}
-	// Only the hand-priced share gets the broker's prices.
-	if f.quotes != 1 {
-		t.Errorf("%d prices written, want 1", f.quotes)
+	// Only the hand-priced share gets the broker's prices: the snapshot's,
+	// and its trade's on the day it was bought.
+	if f.quotes != 2 {
+		t.Errorf("%d prices written, want 2", f.quotes)
 	}
 
 	// Someone enters an activity by hand; stonksnitch's figures change.
@@ -554,7 +555,22 @@ func TestAContractGetsTheBrokersValueOfAUnit(t *testing.T) {
 	if a := got["ACME"]; a.QuoteMode != "MANUAL" || a.Symbol != "ACME.CFD" {
 		t.Fatalf("the contract: %+v", a)
 	}
+	// The day's value, and the margin per unit on the day it was opened.
+	if f.quotes != 2 {
+		t.Errorf("%d prices written for the contract, want 2", f.quotes)
+	}
+}
+
+// A hand-priced share that no snapshot ever saw is priced from its trades,
+// so Wealthfolio does not leave its days out of the total.
+func TestAShareNoSnapshotSawIsPricedFromItsTrades(t *testing.T) {
+	f := newFake()
+	h := shares(store.SinkRow{Instrument: "XYZ:GB", Ticker: "XYZ", Market: "GB", BrokerSymbol: "XYZ.L"})
+	got := importedAs(t, f, h)
+	if a := got["XYZ.L"]; a.QuoteMode != "MANUAL" {
+		t.Fatalf("the share: %+v", a)
+	}
 	if f.quotes != 1 {
-		t.Errorf("%d prices written for the contract, want 1", f.quotes)
+		t.Errorf("%d prices written, want 1 from the trade", f.quotes)
 	}
 }

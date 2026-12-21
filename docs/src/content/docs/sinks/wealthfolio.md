@@ -47,7 +47,11 @@ market added (`RR:GB`), so that Wealthfolio doesn't put it on a market listing a
 all. A CFD is an instrument of its own, apart from the company's shares, named after the
 ticker with `.CFD` added. Instruments priced by hand get the broker's value of one unit
 on the days stonksnitch saw them held, in the currency of that value. (eToro quotes a
-London share in pence but values it in dollars; the dollars are what count.)
+London share in pence but values it in dollars; the dollars are what count.) On the
+days they were bought or sold they also get the trade's value of one unit, and the first
+price known stands for the day they arrived. Without that, shares handed out for nothing
+(a spin-off) and sold before stonksnitch ever saw them held would have no price, and
+Wealthfolio leaves days with an unpriced holding out of its charts.
 
 Once an instrument is on a listing, it stays there: a later look-up that finds a
 different listing does not move it. The exception is a listing that cannot be the

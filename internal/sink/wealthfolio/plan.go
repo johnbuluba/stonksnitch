@@ -2,6 +2,7 @@ package wealthfolio
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -325,4 +326,59 @@ func planHistory(rows []store.SinkRow) plan {
 		}
 	}
 	return p
+}
+
+// fillPrices adds to the daily prices of instruments those their own trades
+// give: the value of one unit on each day it was bought or sold, where no
+// snapshot priced it that day. Shares handed out for nothing and sold
+// before any snapshot saw them would otherwise have no price at all, and
+// Wealthfolio leaves such days out of the total. The first price known
+// also stands for the day the units arrived, when that is earlier.
+func fillPrices(acts []planned, prices []store.SinkPrice) []store.SinkPrice {
+	type day struct{ in, day string }
+	have := make(map[day]store.SinkPrice, len(prices))
+	for _, p := range prices {
+		have[day{p.Instrument, p.Day}] = p
+	}
+	arrived := map[string]string{}
+	for _, a := range acts {
+		if a.Instrument == "" || !a.Quantity.IsPositive() {
+			continue
+		}
+		d := a.Date[:10]
+		if first, ok := arrived[a.Instrument]; !ok || d < first {
+			arrived[a.Instrument] = d
+		}
+		k := day{a.Instrument, d}
+		if _, ok := have[k]; !ok && a.UnitPrice.IsPositive() {
+			have[k] = store.SinkPrice{Instrument: a.Instrument, Day: d, Price: a.UnitPrice.String(), Currency: a.Currency}
+		}
+	}
+	out := make([]store.SinkPrice, 0, len(have))
+	for _, p := range have {
+		out = append(out, p)
+	}
+	sortPrices(out)
+	// out is sorted, so the first entry of an instrument is its earliest.
+	for i, p := range out {
+		if i > 0 && out[i-1].Instrument == p.Instrument {
+			continue
+		}
+		if d, ok := arrived[p.Instrument]; ok && d < p.Day {
+			early := p
+			early.Day = d
+			out = append(out, early)
+		}
+	}
+	sortPrices(out)
+	return out
+}
+
+func sortPrices(ps []store.SinkPrice) {
+	sort.Slice(ps, func(i, j int) bool {
+		if ps[i].Instrument != ps[j].Instrument {
+			return ps[i].Instrument < ps[j].Instrument
+		}
+		return ps[i].Day < ps[j].Day
+	})
 }
