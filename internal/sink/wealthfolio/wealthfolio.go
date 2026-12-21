@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -294,10 +295,35 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 		byKey[x.Key], instrumentOf[x.Key] = x, x.Instrument
 	}
 	moved := map[string]bool{}
+	var stuck []planned
+	stuckAsset := map[string]string{}
 	for _, x := range have {
-		if y, ok := byKey[keyOf(x.Comment, mine)]; ok && strings.HasPrefix(x.Comment, mine) && y.Instrument != "" && misplaced(y, x) {
-			moved[y.Instrument] = true
+		y, ok := byKey[keyOf(x.Comment, mine)]
+		if !ok || !strings.HasPrefix(x.Comment, mine) || y.Instrument == "" {
+			continue
 		}
+		switch {
+		case misplaced(y, x):
+			moved[y.Instrument] = true
+		case x.AssetPricingMode == "MANUAL" && len(lookupSymbols(y)) > 0:
+			if _, seen := stuckAsset[y.Instrument]; !seen {
+				stuck = append(stuck, y)
+			}
+			stuckAsset[y.Instrument] = x.AssetID
+		}
+	}
+	// A share priced by hand because the look-up found no listing that fits
+	// is asked about again: once a listing fits, it moves there.
+	found, err := c.lookup(ctx, acct.ID, stuck)
+	if err != nil {
+		return res, err
+	}
+	for k, s := range found {
+		if s.AssetID != "" && s.AssetID == stuckAsset[k] {
+			delete(found, k)
+			continue
+		}
+		moved[k] = true
 	}
 	assets := map[string]string{}
 	wanted := make(map[string]bool, len(p.Activities))
@@ -361,7 +387,7 @@ func (c *client) push(ctx context.Context, cfg sink.Config, data sink.History, a
 		}
 	}
 
-	symbols, err := c.symbols(ctx, acct.ID, add, assets)
+	symbols, err := c.symbols(ctx, acct.ID, add, assets, found)
 	if err != nil {
 		return res, err
 	}
@@ -560,9 +586,8 @@ func instrumentType(class string) string {
 // an instrument already used by the sink's activities keeps its asset; one
 // Wealthfolio's look-up finds on the right market is priced from the
 // market; any other is priced by hand, from the broker's prices.
-func (c *client) symbols(ctx context.Context, accountID string, add []planned, assets map[string]string) (map[string]symbol, error) {
+func (c *client) symbols(ctx context.Context, accountID string, add []planned, assets map[string]string, found map[string]symbol) (map[string]symbol, error) {
 	out := map[string]symbol{}
-	byKey := map[string]planned{}
 	var ask []planned
 	for _, x := range add {
 		if x.Instrument == "" {
@@ -575,14 +600,33 @@ func (c *client) symbols(ctx context.Context, accountID string, add []planned, a
 			out[x.Instrument] = symbol{AssetID: id}
 			continue
 		}
-		out[x.Instrument] = manual(x)
-		if lookupSymbol(x) != "" {
-			ask = append(ask, x)
-			byKey[x.Instrument] = x
+		if s, ok := found[x.Instrument]; ok {
+			out[x.Instrument] = s
+			continue
 		}
+		out[x.Instrument] = manual(x)
+		ask = append(ask, x)
 	}
-	for start := 0; start < len(ask); start += lookupBatch {
-		batch := ask[start:min(start+lookupBatch, len(ask))]
+	listed, err := c.lookup(ctx, accountID, ask)
+	if err != nil {
+		return nil, err
+	}
+	for k, s := range listed {
+		out[k] = s
+	}
+	return out, nil
+}
+
+// lookup asks Wealthfolio's look-up for the market listing of each
+// instrument, trying its ISIN, then the broker's symbol, then the ticker:
+// the first listing that fits wins. An instrument with none is left out.
+func (c *client) lookup(ctx context.Context, accountID string, xs []planned) (map[string]symbol, error) {
+	out := map[string]symbol{}
+	byKey := map[string]planned{}
+	for _, x := range xs {
+		byKey[x.Instrument] = x
+	}
+	for round := 0; ; round++ {
 		type candidate struct {
 			Key            string `json:"key"`
 			AccountID      string `json:"accountId"`
@@ -592,56 +636,67 @@ func (c *client) symbols(ctx context.Context, accountID string, add []planned, a
 			InstrumentType string `json:"instrumentType"`
 			Name           string `json:"name,omitempty"`
 		}
-		cands := make([]candidate, 0, len(batch))
-		for _, x := range batch {
-			cands = append(cands, candidate{Key: x.Instrument, AccountID: accountID, Symbol: lookupSymbol(x), Currency: quoteCcy(x),
-				ISIN: x.ISIN, InstrumentType: instrumentType(x.Class), Name: x.Name})
-		}
-		var res []struct {
-			Key     string `json:"key"`
-			Status  string `json:"status"`
-			AssetID string `json:"assetId"`
-			Draft   *struct {
-				InstrumentSymbol      string `json:"instrumentSymbol"`
-				InstrumentExchangeMic string `json:"instrumentExchangeMic"`
-				QuoteCcy              string `json:"quoteCcy"`
-				InstrumentType        string `json:"instrumentType"`
-			} `json:"draft"`
-		}
-		if err := c.do(ctx, http.MethodPost, "/api/v1/activities/import/assets/preview", map[string]any{"candidates": cands}, &res); err != nil {
-			return nil, fmt.Errorf("looking up instruments: %w", err)
-		}
-		for _, r := range res {
-			d := r.Draft
-			if d == nil || !fits(byKey[r.Key], d.InstrumentExchangeMic, d.QuoteCcy) {
+		var cands []candidate
+		seen := map[string]bool{}
+		for _, x := range xs {
+			syms := lookupSymbols(x)
+			if _, done := out[x.Instrument]; done || seen[x.Instrument] || round >= len(syms) {
 				continue
 			}
-			switch {
-			case r.Status == "EXISTING_ASSET" && r.AssetID != "":
-				out[r.Key] = symbol{AssetID: r.AssetID}
-			case r.Status == "AUTO_RESOLVED_NEW_ASSET" && d.InstrumentSymbol != "":
-				out[r.Key] = symbol{Symbol: d.InstrumentSymbol, Mic: d.InstrumentExchangeMic, QuoteCcy: d.QuoteCcy,
-					Type: d.InstrumentType, Mode: "MARKET"}
+			seen[x.Instrument] = true
+			cands = append(cands, candidate{Key: x.Instrument, AccountID: accountID, Symbol: syms[round], Currency: quoteCcy(x),
+				ISIN: x.ISIN, InstrumentType: instrumentType(x.Class), Name: x.Name})
+		}
+		if len(cands) == 0 {
+			return out, nil
+		}
+		for start := 0; start < len(cands); start += lookupBatch {
+			var res []struct {
+				Key     string `json:"key"`
+				Status  string `json:"status"`
+				AssetID string `json:"assetId"`
+				Draft   *struct {
+					InstrumentSymbol      string `json:"instrumentSymbol"`
+					InstrumentExchangeMic string `json:"instrumentExchangeMic"`
+					QuoteCcy              string `json:"quoteCcy"`
+					InstrumentType        string `json:"instrumentType"`
+				} `json:"draft"`
+			}
+			batch := cands[start:min(start+lookupBatch, len(cands))]
+			if err := c.do(ctx, http.MethodPost, "/api/v1/activities/import/assets/preview", map[string]any{"candidates": batch}, &res); err != nil {
+				return nil, fmt.Errorf("looking up instruments: %w", err)
+			}
+			for _, r := range res {
+				d := r.Draft
+				if d == nil || !fits(byKey[r.Key], d.InstrumentExchangeMic, d.QuoteCcy) {
+					continue
+				}
+				switch {
+				case r.Status == "EXISTING_ASSET" && r.AssetID != "":
+					out[r.Key] = symbol{AssetID: r.AssetID}
+				case r.Status == "AUTO_RESOLVED_NEW_ASSET" && d.InstrumentSymbol != "":
+					out[r.Key] = symbol{Symbol: d.InstrumentSymbol, Mic: d.InstrumentExchangeMic, QuoteCcy: d.QuoteCcy,
+						Type: d.InstrumentType, Mode: "MARKET"}
+				}
 			}
 		}
 	}
-	return out, nil
 }
 
-// lookupSymbol is what to ask Wealthfolio's look-up for: the ISIN, else
-// the broker's own symbol (its exchange suffix names the market), else the
-// ticker. Contracts and options are not looked up.
-func lookupSymbol(x planned) string {
+// lookupSymbols is what to ask Wealthfolio's look-up for, in order: the
+// ISIN, the broker's own symbol (its exchange suffix names the market), and
+// the ticker. Contracts and options are not looked up.
+func lookupSymbols(x planned) []string {
 	if strings.HasPrefix(x.Instrument, "cfd:") || strings.HasPrefix(x.Instrument, "ticker:") {
-		return ""
+		return nil
 	}
-	switch {
-	case x.ISIN != "":
-		return x.ISIN
-	case x.BrokerSymbol != "":
-		return x.BrokerSymbol
+	var out []string
+	for _, s := range []string{x.ISIN, x.BrokerSymbol, x.Ticker} {
+		if s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
 	}
-	return x.Ticker
+	return out
 }
 
 // fits reports whether a listing the look-up found can be the instrument:

@@ -563,6 +563,63 @@ func TestAnInstrumentOnTheWrongListingIsMoved(t *testing.T) {
 	}
 }
 
+// The look-up by ISIN finds a German listing in euros for an American
+// share; the ticker finds the American one. The first listing that fits
+// wins.
+func TestTheTickerIsTriedWhenTheISINFindsTheWrongListing(t *testing.T) {
+	f := newFake()
+	crwd := store.SinkRow{Instrument: "US22788C1053", ISIN: "US22788C1053", Ticker: "CRWD", BrokerSymbol: "CRWD", Market: "US", InstrumentCurrency: "USD"}
+	f.lookups["US22788C1053"] = listing{Symbol: "CRWD", Mic: "XSTU", Ccy: "EUR"}
+	f.lookups["CRWD"] = listing{Symbol: "CRWD", Mic: "XNAS", Ccy: "USD", Existing: true}
+	f.accounts = append(f.accounts, account{ID: "acct", Name: "Broker", Currency: "EUR"})
+	got := importedAs(t, f, shares(crwd))
+	if a := got["CRWD"]; a.AssetID != "asset:CRWD" {
+		t.Errorf("the share: %+v (want the American listing)", a)
+	}
+}
+
+// A share priced by hand because no listing fitted is moved to its market
+// listing once the look-up finds one, and stays there.
+func TestAHandPricedShareMovesToItsMarketListing(t *testing.T) {
+	f := newFake()
+	crwd := store.SinkRow{Instrument: "US22788C1053", ISIN: "US22788C1053", Ticker: "CRWD", BrokerSymbol: "CRWD", Market: "US", InstrumentCurrency: "USD"}
+	h := shares(crwd)
+	f.accounts = append(f.accounts, account{ID: "acct", Name: "Broker", Currency: "EUR"})
+	for i, x := range planHistory(h.Rows).Activities {
+		f.activities = append(f.activities, stored{ID: "old" + strconv.Itoa(i), importRow: importRow{AccountID: "acct",
+			Comment: comment("broker", x), SourceRecordID: "broker:" + x.Key, AssetID: "manual:CRWD:US"}})
+	}
+	f.lookups["CRWD"] = listing{Symbol: "CRWD", Mic: "XNAS", Ccy: "USD"}
+	got := importedAs(t, f, h)
+	if a := got["CRWD"]; a.AssetID != "asset:CRWD" || a.QuoteMode != "MARKET" {
+		t.Errorf("the share: %+v (want it on the market listing)", a)
+	}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	res, err := Wealthfolio{}.PushHistory(ctx, cfgFor(srv.URL), &history{h: map[string]store.SinkHistory{"broker": h}},
+		[]sink.Account{{Connection: "broker", To: "Broker"}})
+	if err != nil || res.Written != 0 {
+		t.Errorf("a second run: %+v, %v (want nothing to write)", res, err)
+	}
+}
+
+// A hand-priced share the look-up still cannot place is left alone.
+func TestAHandPricedShareWithNoListingStays(t *testing.T) {
+	f := newFake()
+	rak := store.SinkRow{Instrument: "JP3967200001", ISIN: "JP3967200001", Ticker: "RAK", BrokerSymbol: "RAK", Market: "DE", InstrumentCurrency: "EUR"}
+	h := shares(rak)
+	f.accounts = append(f.accounts, account{ID: "acct", Name: "Broker", Currency: "EUR"})
+	for i, x := range planHistory(h.Rows).Activities {
+		f.activities = append(f.activities, stored{ID: "old" + strconv.Itoa(i), importRow: importRow{AccountID: "acct",
+			Comment: comment("broker", x), SourceRecordID: "broker:" + x.Key, AssetID: "manual:RAK:DE"}})
+	}
+	f.lookups["RAK"] = listing{Symbol: "RAK", Mic: "XNYS", Ccy: "USD"}
+	got := importedAs(t, f, h)
+	if a := got["RAK"]; a.ID != "old0" {
+		t.Errorf("the share: %+v (want it left alone)", a)
+	}
+}
+
 // Moving every activity of an instrument is not lost history: the guard
 // against removing most of the history lets it through.
 func TestMovingAnInstrumentIsNotRefused(t *testing.T) {

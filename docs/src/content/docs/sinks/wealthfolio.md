@@ -35,11 +35,12 @@ taken again: the amount already is what reached or left the account.
 ### Instruments
 
 Each share or ETF is looked up in Wealthfolio, which finds its listing and prices it
-from the market. The look-up asks for the ISIN when the broker gives one, and otherwise
-for the broker's own symbol, whose exchange suffix names the market (`RR.L` is in
-London). Wealthfolio's look-up goes by symbol, so a listing is only taken when it is on
-the instrument's market and quoted in its currency, as far as stonksnitch knows them: a
-European fund isn't taken for the American one with the same ticker.
+from the market. The look-up asks for the ISIN, then the broker's own symbol, whose
+exchange suffix names the market (`RR.L` is in London), then the ticker, and takes the
+first listing that fits. A listing fits when it is on the instrument's market and quoted
+in its currency, as far as stonksnitch knows them: a European fund isn't taken for the
+American one with the same ticker, and an American share isn't taken for its German
+listing in euros, which is what the look-up by ISIN often finds.
 
 Anything else is an instrument priced by hand: one the look-up doesn't find on the right
 market, an option, and every CFD. Its symbol is one no market knows, the ticker with the
@@ -56,7 +57,10 @@ Wealthfolio leaves days with an unpriced holding out of its charts.
 Once an instrument is on a listing, it stays there: a later look-up that finds a
 different listing does not move it. The exception is a listing that cannot be the
 instrument, on another market or in another currency: each run checks, and writes the
-instrument's activities again, on a listing that fits or priced by hand.
+instrument's activities again, on a listing that fits or priced by hand. An instrument
+priced by hand because no listing fitted is looked up again on each run, and moves to
+its listing once one fits. The asset it leaves behind stays in Wealthfolio, with no
+activities; delete it there if it is in the way.
 
 ## Keeping it in sync
 
