@@ -22,7 +22,7 @@ func TestSinkHistoryReadsRowsCashAndPricesOfOneConnection(t *testing.T) {
 				Currency: "USD", Equity: dec("100"), Exposure: dec("100"), Leverage: 1, Side: "long", Instrument: share, Form: model.FormAsset},
 			// A contract counts as money, not as a holding.
 			{Account: "a", Date: day, Key: "p2", Symbol: "ABC", AssetClass: model.CFD, Quantity: dec("10"), Price: dec("50"),
-				Currency: "USD", Equity: dec("25"), Exposure: dec("500"), Leverage: 5, Side: "short", Instrument: share, Form: model.FormContract},
+				Currency: "USD", Equity: dec("25"), Exposure: dec("500"), Cost: ndec("20"), Leverage: 5, Side: "short", Instrument: share, Form: model.FormContract},
 		},
 		Cash: []model.Cash{{Account: "a", Date: day, Currency: "USD", Bucket: model.BucketAvailable, Amount: dec("100")}},
 		Transactions: []model.Transaction{
@@ -68,8 +68,8 @@ func TestSinkHistoryReadsRowsCashAndPricesOfOneConnection(t *testing.T) {
 	if len(h.Prices) != 1 || h.Prices[0] != (SinkPrice{Instrument: "US0000000001", Day: "2026-01-02", Price: "50", Currency: "USD"}) {
 		t.Errorf("prices %+v", h.Prices)
 	}
-	// A contract's own value of one unit: 25 USD over 10 units.
-	if len(h.ContractPrices) != 1 || h.ContractPrices[0] != (SinkPrice{Instrument: "US0000000001", Day: "2026-01-02", Price: "2.5", Currency: "USD"}) {
+	// A contract's value of one unit of its margin: 25 USD over 20.
+	if len(h.ContractPrices) != 1 || h.ContractPrices[0] != (SinkPrice{Instrument: "US0000000001", Day: "2026-01-02", Price: "1.25", Currency: "USD"}) {
 		t.Errorf("contract prices %+v", h.ContractPrices)
 	}
 	if len(h.Held) != 1 || h.Held[0] != "ABC" {

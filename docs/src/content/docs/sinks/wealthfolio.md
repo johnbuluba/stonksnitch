@@ -46,8 +46,13 @@ Anything else is an instrument priced by hand: one the look-up doesn't find on t
 market, an option, and every CFD. Its symbol is one no market knows, the ticker with the
 market added (`RR:GB`), so that Wealthfolio doesn't put it on a market listing after
 all. A CFD is an instrument of its own, apart from the company's shares, named after the
-ticker with `.CFD` added. Instruments priced by hand get the broker's value of one unit
-on the days stonksnitch saw them held, in the currency of that value. (eToro quotes a
+ticker with `.CFD` added. Its units are its margin, one unit per unit of money put in,
+whatever its leverage: contracts with different leverage on one instrument share one
+holding, and a unit has to be worth the same in all of them. A unit opens at 1 and
+closes at what came back over the margin. Instruments priced by hand get the broker's
+value of one unit on the days stonksnitch saw them held, in the currency of that value
+(for a CFD, its equity over its margin), and that value replaces any price already there
+for the day. (eToro quotes a
 London share in pence but values it in dollars; the dollars are what count.) On the
 days they were bought or sold they also get the trade's value of one unit, and the first
 price known stands for the day they arrived. Without that, shares handed out for nothing

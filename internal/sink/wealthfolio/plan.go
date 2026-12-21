@@ -91,6 +91,9 @@ var pair = regexp.MustCompile(`^([A-Z]{3})[./ ]?([A-Z]{3})$`)
 func planHistory(rows []store.SinkRow) plan {
 	p := plan{Skipped: map[string]int{}}
 	add := func(a planned) { p.Activities = append(p.Activities, a) }
+	// margin is the units each contract opened with, by account and
+	// position, for its closing to sell.
+	margin := map[string]decimal.Decimal{}
 	for _, r := range rows {
 		base := planned{Key: r.Account + ":" + r.ExternalID, Instrument: r.Instrument, ISIN: r.ISIN, Ticker: r.Ticker,
 			Market: r.Market, BrokerSymbol: r.BrokerSymbol, Name: r.Name, Class: r.AssetClass, InstrumentCurrency: r.InstrumentCurrency, Date: r.Time,
@@ -143,10 +146,21 @@ func planHistory(rows []store.SinkRow) plan {
 			if r.AssetClass == model.CFD {
 				// The type is the contract's direction; the cash follows its
 				// side: the margin goes out on opening and what is left
-				// comes back on closing, for a short as for a long.
+				// comes back on closing, for a short as for a long. Its
+				// units are its margin, so that contracts with different
+				// leverage on one instrument value a unit alike.
 				a.Type = buy
+				position := r.Account + ":" + strings.TrimSuffix(strings.TrimSuffix(r.ExternalID, ":open"), ":close")
+				if !strings.HasSuffix(r.ExternalID, ":close") && value.IsPositive() {
+					a.Quantity = value
+					margin[position] = margin[position].Add(value)
+				}
 				if strings.HasSuffix(r.ExternalID, ":close") {
 					a.Type = sell
+					if units, ok := margin[position]; ok {
+						a.Quantity = units
+						delete(margin, position)
+					}
 					if amount.IsNegative() {
 						// It lost more than its margin: the units go for
 						// nothing, and the rest is a fee.

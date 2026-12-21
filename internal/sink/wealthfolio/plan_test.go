@@ -96,7 +96,8 @@ func TestAContractMovesTheCashByItsSide(t *testing.T) {
 	a = got(t, p, "A1:c2:close")
 	eq(t, "short closing", a.Type, sell)
 	eq(t, "short closing amount", a.Amount.String(), "130")
-	eq(t, "short closing quantity", a.Quantity.String(), "5")
+	eq(t, "short closing quantity", a.Quantity.String(), "100") // the units of margin it opened with
+	eq(t, "short closing price", a.UnitPrice.String(), "1.3")
 	// Closed with less than nothing: the shares go for nothing and the
 	// rest is a fee.
 	a = got(t, p, "A1:c3:close")
@@ -105,6 +106,28 @@ func TestAContractMovesTheCashByItsSide(t *testing.T) {
 	f := got(t, p, "A1:c3:close:loss")
 	eq(t, "loss type", f.Type, fee)
 	eq(t, "loss amount", f.Amount.String(), "7")
+}
+
+// A contract's units are its margin, one per unit of money, whatever its
+// leverage: contracts on one instrument with different leverage share one
+// holding, and a unit must be worth the same in all of them.
+func TestAContractIsCountedInUnitsOfMargin(t *testing.T) {
+	low := onACME(row("c4:open", model.Buy), model.CFD)
+	low.Quantity, low.Amount = s("2"), s("-200") // no leverage: 2 units at 100
+	high := onACME(row("c5:open", model.Buy), model.CFD)
+	high.Quantity, high.Amount = s("20"), s("-200") // ten times: 20 units on the same margin
+	shut := onACME(row("c5:close", model.Sell), model.CFD)
+	shut.Quantity, shut.Amount = s("-20"), s("300")
+	p := planHistory([]store.SinkRow{low, high, shut})
+	for _, k := range []string{"A1:c4:open", "A1:c5:open"} {
+		a := got(t, p, k)
+		eq(t, k+" quantity", a.Quantity.String(), "200")
+		eq(t, k+" price", a.UnitPrice.String(), "1")
+	}
+	a := got(t, p, "A1:c5:close")
+	eq(t, "closing quantity", a.Quantity.String(), "200")
+	eq(t, "closing price", a.UnitPrice.String(), "1.5")
+	eq(t, "closing amount", a.Amount.String(), "300")
 }
 
 func TestMoneyRowsKeepTheirDirection(t *testing.T) {

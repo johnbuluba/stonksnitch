@@ -661,6 +661,11 @@ func TestAContractGetsTheBrokersValueOfAUnit(t *testing.T) {
 	if f.quotes != 2 {
 		t.Errorf("%d prices written for the contract, want 2", f.quotes)
 	}
+	// The broker's value replaces what is there: an older value in other
+	// units, or Wealthfolio's own price from the day's trade.
+	if f.overwritten != 2 {
+		t.Errorf("%d prices sent to replace what is there, want 2", f.overwritten)
+	}
 }
 
 // A hand-priced share that no snapshot ever saw is priced from its trades,

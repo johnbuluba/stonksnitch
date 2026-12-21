@@ -801,12 +801,13 @@ func (c *client) prices(ctx context.Context, accountID string, prices, fromTrade
 		Close    string `json:"close"`
 		Currency string `json:"currency"`
 	}
-	for _, set := range []struct {
-		prices    []store.SinkPrice
-		overwrite bool
-	}{{prices, false}, {fromTrades, true}} {
+	// Both replace what is there: the broker's value of the day is the
+	// price, over Wealthfolio's own from the day's trades and over older
+	// values in other units. The trades' prices fill only days with no
+	// value of the day.
+	for _, set := range [][]store.SinkPrice{prices, fromTrades} {
 		var quotes []quote
-		for _, p := range set.prices {
+		for _, p := range set {
 			if id := assets[p.Instrument]; id != "" && p.Price != "" && !strings.HasPrefix(p.Price, "-") && p.Price != "0" {
 				quotes = append(quotes, quote{Symbol: id, Date: p.Day, Close: p.Price, Currency: p.Currency})
 			}
@@ -820,7 +821,7 @@ func (c *client) prices(ctx context.Context, accountID string, prices, fromTrade
 		for start := 0; start < len(quotes); start += quoteBatch {
 			batch := quotes[start:min(start+quoteBatch, len(quotes))]
 			if err := c.do(ctx, http.MethodPost, "/api/v1/market-data/quotes/import",
-				map[string]any{"quotes": batch, "overwriteExisting": set.overwrite}, nil); err != nil {
+				map[string]any{"quotes": batch, "overwriteExisting": true}, nil); err != nil {
 				return err
 			}
 		}

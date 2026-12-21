@@ -69,9 +69,10 @@ type SinkHistory struct {
 	// Prices are the prices of the instruments held as assets, one per
 	// instrument and day.
 	Prices []SinkPrice
-	// ContractPrices are what one unit of the contracts (CFDs) on an
-	// instrument was worth to the broker, one per instrument and day: their
-	// equity over their units, longs and shorts together.
+	// ContractPrices are what one unit of margin in the contracts (CFDs) on
+	// an instrument was worth to the broker, one per instrument and day:
+	// their equity over the margin they opened with, longs and shorts and
+	// every leverage together. A contract without its margin is left out.
 	ContractPrices []SinkPrice
 	// Held lists the symbols of the positions on Day, as the broker spells
 	// them, sorted.
@@ -142,9 +143,9 @@ func (s *Store) SinkHistory(ctx context.Context, connection string) (SinkHistory
 		}
 		if err := tx.NewRaw(`
 			SELECT `+instrumentKey+` AS instrument, p.day::text AS day,
-				trim_scale(round(sum(p.equity) / sum(abs(p.quantity)), 8))::text AS price, p.currency
+				trim_scale(round(sum(p.equity) / sum(abs(p.cost)), 8))::text AS price, p.currency
 			FROM position_snapshots p JOIN instruments i ON i.id = p.instrument_id
-			WHERE p.connection = ? AND p.form = 'contract' AND p.quantity <> 0 AND (`+instrumentKey+`) <> ''
+			WHERE p.connection = ? AND p.form = 'contract' AND coalesce(p.cost, 0) <> 0 AND (`+instrumentKey+`) <> ''
 			GROUP BY 1, 2, 4
 			ORDER BY 1, 2, 4`, connection).Scan(ctx, &h.ContractPrices); err != nil {
 			return err
