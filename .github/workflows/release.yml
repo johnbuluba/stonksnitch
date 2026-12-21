@@ -5,7 +5,9 @@ name: release
 # pull request open with the next version and the changelog; merging that
 # pull request creates the tag vX.Y.Z and the GitHub release, and this
 # workflow then publishes, for that tag:
-#   - the image  ghcr.io/<owner>/stonksnitch:X.Y.Z, :X.Y, :latest (and :X from 1.0)
+#   - the image  ghcr.io/<owner>/stonksnitch:X.Y.Z, and :X.Y, :latest (and :X
+#     from 1.0) when X.Y.Z is the highest version of that series
+
 #   - the chart  oci://ghcr.io/<owner>/charts/stonksnitch, version X.Y.Z
 # Image version, chart version and chart appVersion are always the same.
 on:
@@ -15,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to publish, e.g. v0.1.2 (also moves latest)
+        description: Existing release tag to publish, e.g. v0.1.2 (moves latest only if it is the highest)
         required: true
 
 permissions:
@@ -53,6 +55,11 @@ jobs:
       !cancelled() &&
       (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    # One publish at a time: a re-publish must not move tags under a release
+    # that is being published.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
     env:
       TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}
       # Signing writes the repository's name into a public log, and GitHub
@@ -73,6 +80,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
+          fetch-depth: 0 # every tag, to tell whether this is the highest version
       - name: Chart version must match the tag
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -100,6 +108,15 @@ jobs:
         with:
           # renovate: datasource=github-releases depName=ko-build/ko
           version: v0.19.2
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          # renovate: datasource=github-releases depName=oras-project/oras
+          version: 1.5.0
+      - name: Log in to the registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+      # The image is pushed under the commit's tag only. The version tags are
+      # added after it is signed and attested, so nothing anyone pulls by
+      # version is ever unsigned.
       - id: build
         name: Build and push the image with ko
         env:
@@ -108,7 +125,8 @@ jobs:
         run: |
           set -euo pipefail
           # What the image says about itself. ko splits a label at a comma,
-          # so none of these may have one.
+          # so none of these may have one. created is the commit's time, not
+          # the build's: a re-run builds the same digest.
           args=()
           for label in \
             "org.opencontainers.image.title=stonksnitch" \
@@ -116,15 +134,11 @@ jobs:
             "org.opencontainers.image.url=https://github.com/${GITHUB_REPOSITORY}" \
             "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             "org.opencontainers.image.version=${VERSION}" \
-            "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            "org.opencontainers.image.created=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)" \
             "org.opencontainers.image.licenses=MIT"; do
             args+=(--image-label "$label")
           done
-          # X.Y.Z, X.Y and latest; X too from 1.0 on.
-          IFS=. read -r major minor _ <<< "$VERSION"
-          tags="$VERSION,$major.$minor,latest"
-          [[ "$major" == 0 ]] || tags="$tags,$major"
-          ref=$(ko build ./cmd/stonksnitch --bare --sbom=spdx --tags "$tags" "${args[@]}" | tail -1)
+          ref=$(ko build ./cmd/stonksnitch --bare --sbom=spdx --tags "sha-$(git rev-parse HEAD | cut -c1-7)" "${args[@]}" | tail -1)
           digest=${ref##*@}
           [[ "$digest" == sha256:* ]] || { echo "ko did not say the image's digest: $ref"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
@@ -142,6 +156,21 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+      - name: Tag the image with its version
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          # highest SERIES: the highest released version that starts with it.
+          highest() { git tag -l "v$1*" | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1; }
+          IFS=. read -r major minor _ <<< "$VERSION"
+          tags=("$VERSION")
+          [[ "$(highest "$major.$minor.")" == "$VERSION" ]] && tags+=("$major.$minor")
+          [[ "$major" != 0 && "$(highest "$major.")" == "$VERSION" ]] && tags+=("$major")
+          [[ "$(highest "")" == "$VERSION" ]] && tags+=(latest)
+          echo "tagging ${IMAGE}@${DIGEST} as ${tags[*]}"
+          oras tag "${IMAGE}@${DIGEST}" "${tags[@]}"
 
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
@@ -167,16 +196,10 @@ jobs:
 
       # Artifact Hub reads who publishes the chart from a small file kept in
       # the registry beside it, under the tag artifacthub.io.
-      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
-        if: env.PUBLIC == 'true'
-        with:
-          # renovate: datasource=github-releases depName=oras-project/oras
-          version: 1.5.0
       - name: Publish the Artifact Hub repository metadata
         if: env.PUBLIC == 'true'
         run: |
           set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
           cd charts
           oras push "${CHART_REPO#oci://}/stonksnitch:artifacthub.io" \
             --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \

@@ -29,7 +29,7 @@ the chart's `appVersion` always carry the same version.
 
 | You get | Where |
 |---|---|
-| a release `X.Y.Z` | image `ghcr.io/johnbuluba/stonksnitch:X.Y.Z`, `:X.Y` and `:latest`; chart `oci://ghcr.io/johnbuluba/charts/stonksnitch` version `X.Y.Z` |
+| a release `X.Y.Z` | image `ghcr.io/johnbuluba/stonksnitch:X.Y.Z`, signed before it is tagged; `:X.Y` and `:latest` move to it when it is the highest version; chart `oci://ghcr.io/johnbuluba/charts/stonksnitch` version `X.Y.Z` |
 | the tip of `main` | image `ghcr.io/johnbuluba/stonksnitch:edge` and `:sha-<commit>` |
 
 ## Going back
