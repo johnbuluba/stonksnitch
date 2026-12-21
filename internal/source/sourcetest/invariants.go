@@ -12,7 +12,8 @@ import (
 )
 
 // Strict also checks that every record names its account and currency,
-// every position its side and every transaction its time.
+// every position its side and a leverage of at least 1, and every
+// transaction its time.
 // No normaliser checks that the broker sent them, so a mangled document
 // breaks these at once; they are left out unless STONKSNITCH_FUZZ_STRICT
 // is set, so that fuzzing can look further.
@@ -55,7 +56,7 @@ func Check(recs model.Records) []string {
 			add("position %q: its account-day %v is not among the snapshots", p.Key, ad)
 		case Strict && p.Side != "long" && p.Side != "short":
 			add("position %q: side %q", p.Key, p.Side)
-		case p.Leverage < 1:
+		case Strict && p.Leverage < 1:
 			add("position %q: leverage %d", p.Key, p.Leverage)
 		case p.Form != model.FormAsset && p.Form != model.FormContract:
 			add("position %q: form %q", p.Key, p.Form)
