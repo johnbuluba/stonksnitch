@@ -20,6 +20,9 @@ func TestSinkHistoryReadsRowsCashAndPricesOfOneConnection(t *testing.T) {
 		Positions: []model.Position{
 			{Account: "a", Date: day, Key: "p1", Symbol: "ABC", AssetClass: model.Stock, Quantity: dec("2"), Price: dec("50"),
 				Currency: "USD", Equity: dec("100"), Exposure: dec("100"), Leverage: 1, Side: "long", Instrument: share, Form: model.FormAsset},
+			// A second lot of the same share, valued a little higher.
+			{Account: "a", Date: day, Key: "p3", Symbol: "ABC", AssetClass: model.Stock, Quantity: dec("2"), Price: dec("60"),
+				Currency: "USD", Equity: dec("120"), Exposure: dec("120"), Leverage: 1, Side: "long", Instrument: share, Form: model.FormAsset},
 			// A contract counts as money, not as a holding.
 			{Account: "a", Date: day, Key: "p2", Symbol: "ABC", AssetClass: model.CFD, Quantity: dec("10"), Price: dec("50"),
 				Currency: "USD", Equity: dec("25"), Exposure: dec("500"), Cost: ndec("20"), Leverage: 5, Side: "short", Instrument: share, Form: model.FormContract},
@@ -65,7 +68,8 @@ func TestSinkHistoryReadsRowsCashAndPricesOfOneConnection(t *testing.T) {
 	if h.Day != "2026-01-02" || str(h.Cash) != "100.00" {
 		t.Errorf("day %s cash %v", h.Day, str(h.Cash))
 	}
-	if len(h.Prices) != 1 || h.Prices[0] != (SinkPrice{Instrument: "US0000000001", Day: "2026-01-02", Price: "50", Currency: "USD"}) {
+	// The share's price is what all its lots are worth over their units.
+	if len(h.Prices) != 1 || h.Prices[0] != (SinkPrice{Instrument: "US0000000001", Day: "2026-01-02", Price: "55", Currency: "USD"}) {
 		t.Errorf("prices %+v", h.Prices)
 	}
 	// A contract's value of one unit of its margin: 25 USD over 20.

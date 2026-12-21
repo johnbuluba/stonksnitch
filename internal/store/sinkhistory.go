@@ -150,12 +150,19 @@ func (s *Store) SinkHistory(ctx context.Context, connection string) (SinkHistory
 			ORDER BY 1, 2, 4`, connection).Scan(ctx, &h.ContractPrices); err != nil {
 			return err
 		}
+		// A share's price is what all its lots were worth over their units;
+		// lots valued in different currencies give the price in the one
+		// most units are valued in, one price a day.
 		return tx.NewRaw(`
-			SELECT DISTINCT ON (instrument, p.day) `+instrumentKey+` AS instrument, p.day::text AS day,
-				trim_scale(round(p.equity / p.quantity, 8))::text AS price, p.currency
-			FROM position_snapshots p JOIN instruments i ON i.id = p.instrument_id
-			WHERE p.connection = ? AND p.form = 'asset' AND p.quantity <> 0 AND (`+instrumentKey+`) <> ''
-			ORDER BY instrument, p.day, p.account_id, p.position_key`, connection).Scan(ctx, &h.Prices)
+			WITH lots AS (
+				SELECT `+instrumentKey+` AS instrument, p.day, p.currency, sum(p.equity) AS equity, sum(p.quantity) AS quantity
+				FROM position_snapshots p JOIN instruments i ON i.id = p.instrument_id
+				WHERE p.connection = ? AND p.form = 'asset' AND p.quantity <> 0 AND (`+instrumentKey+`) <> ''
+				GROUP BY 1, 2, 3)
+			SELECT DISTINCT ON (instrument, day) instrument, day::text AS day,
+				trim_scale(round(equity / quantity, 8))::text AS price, currency
+			FROM lots WHERE quantity <> 0
+			ORDER BY instrument, day, abs(quantity) DESC, currency`, connection).Scan(ctx, &h.Prices)
 	})
 	if err != nil {
 		if errors.Is(err, ErrRebuilding) {
