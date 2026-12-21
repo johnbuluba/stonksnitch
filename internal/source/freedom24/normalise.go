@@ -160,6 +160,10 @@ func positions(account string, day time.Time, body map[string]any) (model.Record
 	for _, p := range list(ps["pos"]) {
 		ticker := source.Text(p["i"])
 		what := "position " + ticker
+		if ticker == "" || source.Text(p["curr"]) == "" {
+			// Left out, the day's snapshot would say it was sold.
+			return recs, fmt.Errorf("a position names no instrument or currency")
+		}
 		quantity, err := amount(p, "q", what)
 		if err != nil {
 			return recs, err
@@ -193,6 +197,9 @@ func positions(account string, day time.Time, body map[string]any) (model.Record
 	}
 	for _, a := range list(ps["acc"]) {
 		currency := source.Text(a["curr"])
+		if currency == "" {
+			return recs, fmt.Errorf("a balance names no currency")
+		}
 		cash, err := amount(a, "s", "cash "+currency)
 		if err != nil {
 			return recs, err

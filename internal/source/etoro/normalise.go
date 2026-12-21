@@ -235,7 +235,8 @@ func position(day time.Time, p map[string]any, copiedFrom string, env source.Env
 	rate, _ := source.Dec(get(pnlObj, "closeConversionRate"))
 	quoted := priceCurrency(get(pnlObj, "assetCurrencyId"), rate, ref.Market)
 	leverage := 1
-	if l, err := source.Dec(get(p, "leverage")); err == nil && l.IsPositive() {
+	// A whole number; anything less than 1 is no leverage.
+	if l, err := source.Dec(get(p, "leverage")); err == nil && l.GreaterThan(decimal.NewFromInt(1)) {
 		leverage = int(l.IntPart())
 	}
 	long, err := flag(p, "isBuy", what)
@@ -320,11 +321,19 @@ func accountName(accountType string) string {
 	return strings.ToLower(accountType)
 }
 
+// skipNoAccount counts the balances that name no account or currency:
+// they would be money of no account.
+const skipNoAccount = "balance without its account or currency"
+
 // balances gives eToro's own figure for each account.
 func balances(day time.Time, body map[string]any) (model.Records, error) {
 	var recs model.Records
 	for _, b := range objects(body["balances"]) {
 		account, currency := accountName(get(b, "accountType")), get(b, "currency")
+		if account == "" || currency == "" {
+			recs.Skip(skipNoAccount)
+			continue
+		}
 		balance, err := amount(b, "balance", "balance of "+account)
 		if err != nil {
 			return recs, err
@@ -431,6 +440,10 @@ func balanceHistory(body map[string]any) (model.Records, error) {
 			return recs, fmt.Errorf("balance history: date %q is not a date", get(s, "date"))
 		}
 		for _, a := range objects(s["accountSnapshots"]) {
+			if accountName(get(a, "accountType")) == "" || get(a, "currency") == "" {
+				recs.Skip(skipNoAccount)
+				continue
+			}
 			total, err := amount(a, "total", "balance history "+get(s, "date"))
 			if err != nil {
 				return recs, err

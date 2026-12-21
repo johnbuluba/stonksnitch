@@ -309,3 +309,13 @@ func TestUnknownEndpointIsIgnored(t *testing.T) {
 		t.Errorf("%+v", recs)
 	}
 }
+
+// A trade whose money names no currency, neither its own nor its
+// instrument's, is left out and counted: its amount means nothing.
+func TestATradeWithoutACurrencyIsLeftOut(t *testing.T) {
+	body := page("", `{"order":{"id":7,"side":"BUY","ticker":"A_US_EQ"},"fill":{"id":1,"filledAt":"2026-12-01T10:00:00Z","type":"TRADE","quantity":2,"walletImpact":{"netValue":5}}}`)
+	recs, err := trading212{}.Normalise(source.Stored{Connection: "t212", Endpoint: "orders", Content: []byte(body), FetchedAt: fetched}, source.Env{})
+	if err != nil || len(recs.Transactions) != 0 || recs.Skipped["trade without its currency"] != 1 {
+		t.Errorf("transactions %+v, skipped %v, %v", recs.Transactions, recs.Skipped, err)
+	}
+}

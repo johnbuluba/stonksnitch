@@ -237,6 +237,21 @@ func TestNormaliseGivesTheSameOrderEachTime(t *testing.T) {
 	}
 }
 
+// A statement that names no account, or is dated before there were
+// statements, is not read: its rows would belong to no account.
+func TestAStatementWithoutItsAccountOrDateIsRefused(t *testing.T) {
+	for name, xml := range map[string]string{
+		"no account": strings.Replace(fullStatement, `accountId="U0000000"`, `accountId=""`, 1),
+		"year zero": `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U1"><OpenPositions>` +
+			`<A fxRateToBase="0" reportDate="00000101" position="0" markPrice="0" positionValue="0"/>` +
+			`</OpenPositions></FlexStatement></FlexStatements></FlexQueryResponse>`,
+	} {
+		if _, err := (ibkr{}).Normalise(source.Stored{Content: []byte(xml)}, source.Env{}); err == nil {
+			t.Errorf("%s: read", name)
+		}
+	}
+}
+
 func decimalIs(t *testing.T, what string, d decimal.NullDecimal, want string) {
 	t.Helper()
 	if !d.Valid || d.Decimal.String() != want {

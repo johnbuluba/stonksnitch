@@ -247,3 +247,25 @@ func TestTradeHistoryPricesAreInTheListingsCurrency(t *testing.T) {
 		}
 	}
 }
+
+// A balance that names no account or currency is left out, and counted:
+// it would be cash of no account.
+func TestABalanceWithoutItsAccountIsLeftOut(t *testing.T) {
+	recs := norm(t, "balances", `{"balances":[{"balance":5,"currency":"EUR"},{"accountType":"Cash","balance":3},
+		{"accountType":"Cash","balance":2,"currency":"EUR"}]}`)
+	if len(recs.Totals) != 1 || recs.Totals[0].Account != "cash" || recs.Skipped["balance without its account or currency"] != 2 {
+		t.Errorf("totals %+v, skipped %v", recs.Totals, recs.Skipped)
+	}
+	hist := norm(t, "balance_history", `{"snapshots":[{"date":"2026-12-15","accountSnapshots":[{"currency":"USD","total":1},{"accountType":"Trading","currency":"USD","total":2}]}]}`)
+	if len(hist.Totals) != 1 || hist.Skipped["balance without its account or currency"] != 1 {
+		t.Errorf("history totals %+v, skipped %v", hist.Totals, hist.Skipped)
+	}
+}
+
+// eToro's leverage is a whole number; anything less than 1 is none.
+func TestALeverageBelowOneIsNone(t *testing.T) {
+	recs := norm(t, "portfolio", `{"clientPortfolio":{"credit":0,"positions":[{"positionID":1,"instrumentID":1001,"isBuy":true,"amount":1,"leverage":0.5,"units":1,"openRate":1,"unrealizedPnL":{"pnL":0,"closeRate":1}}]}}`)
+	if len(recs.Positions) != 1 || recs.Positions[0].Leverage != 1 {
+		t.Errorf("positions %+v", recs.Positions)
+	}
+}

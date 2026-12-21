@@ -58,7 +58,13 @@ func nullNum(e element, name string) (decimal.NullDecimal, error) {
 }
 
 // flexDay parses yyyymmdd.
-func flexDay(text string) (time.Time, error) { return time.Parse(flexDate, text) }
+func flexDay(text string) (time.Time, error) {
+	t, err := time.Parse(flexDate, text)
+	if err == nil && t.Year() < 1990 {
+		return time.Time{}, fmt.Errorf("the day %q is before there were statements", text)
+	}
+	return t, err
+}
 
 // flexTime parses "yyyymmdd;hhmmss" or "yyyymmdd", which are New York time.
 func flexTime(text string) (time.Time, error) {
@@ -183,6 +189,10 @@ func (ibkr) Normalise(doc source.Stored, _ source.Env) (model.Records, error) {
 
 func statement(st element, recs *model.Records) error {
 	account := st.attr("accountId")
+	if account == "" {
+		// Its rows would belong to no account.
+		return fmt.Errorf("the statement names no account")
+	}
 	positions, hasPositions := st.section("OpenPositions")
 	cashRows, hasCash := st.section("CashReport")
 

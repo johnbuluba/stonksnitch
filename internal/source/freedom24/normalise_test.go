@@ -173,3 +173,18 @@ func TestNormaliseDescribesInstruments(t *testing.T) {
 		t.Errorf("European ETF %+v", eu)
 	}
 }
+
+// A portfolio with a position or a balance that names no instrument or
+// currency is not read: leaving the row out would make the day's snapshot
+// say it was sold.
+func TestAPortfolioWithAnUnnamedRowIsRefused(t *testing.T) {
+	for name, body := range map[string]string{
+		"no currency": `{"result":{"ps":{"acc":[],"pos":[{"i":"ACME.US","q":"1","mkt_price":"1","market_value":"1"}]}}}`,
+		"no ticker":   `{"result":{"ps":{"acc":[],"pos":[{"q":"1","mkt_price":"1","market_value":"1","curr":"USD"}]}}}`,
+		"cash":        `{"result":{"ps":{"acc":[{"s":5}],"pos":[]}}}`,
+	} {
+		if _, err := (freedom24{}).Normalise(source.Stored{Endpoint: "positions", FetchedAt: fetched, Content: []byte(body)}, source.Env{}); err == nil {
+			t.Errorf("%s: read", name)
+		}
+	}
+}

@@ -351,6 +351,11 @@ func order(account string, item map[string]any, env source.Env, recs *model.Reco
 	if err != nil {
 		return err
 	}
+	if x.Currency == "" {
+		// Its amount means nothing without one.
+		recs.Skip("trade without its currency")
+		return nil
+	}
 	// The price is in the instrument's currency: it is kept only when
 	// that is also the amount's.
 	if x.Currency == ref.Currency {
