@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.20.0](https://github.com/johnbuluba/stonksnitch/compare/v0.19.2...v0.20.0) (2026-12-21)
+
+
+### Features
+
+* **sinks:** show the sinks on the status page, in the API and in health ([5f4a950](https://github.com/johnbuluba/stonksnitch/commit/5f4a95058494646f6c9315705796583110df4c6d))
+* **sinks:** Wealthfolio ([c530f62](https://github.com/johnbuluba/stonksnitch/commit/c530f62133a9146f78de2777c6fc3b205aa7c162))
+
+
+### Bug Fixes
+
+* **alerts:** say when the database is away, follow intervals, retry sinks soon ([b2554f6](https://github.com/johnbuluba/stonksnitch/commit/b2554f68515bd47e7fd3bd851b2a6b761a6f8331))
+* **config:** config check runs the same checks as serve ([b0eeea1](https://github.com/johnbuluba/stonksnitch/commit/b0eeea178de11d5e11b7191e4d6b4fcec4b3f9dd))
+* **config:** never echo a key pasted under secrets ([543f66a](https://github.com/johnbuluba/stonksnitch/commit/543f66a56a4fa8de91f99d2d746dc528ab504b7b))
+* **engine:** syncs let go of their lock before the reading after them ([c970cf5](https://github.com/johnbuluba/stonksnitch/commit/c970cf5ba42c2b6f5cdc07395635ccaa97cc0bca))
+* **etoro:** prices are in the listing's currency ([ba7fbd5](https://github.com/johnbuluba/stonksnitch/commit/ba7fbd5e02773c1c594861f35860fc04c7ae6a3c))
+* **ibkr:** corporate actions and transfers name their instrument ([5ae81d9](https://github.com/johnbuluba/stonksnitch/commit/5ae81d9e0213c09c620772919e767441fb4c9faa))
+* **normalise:** a rebuild writes every day an unchanged answer was received ([664b73e](https://github.com/johnbuluba/stonksnitch/commit/664b73e44bdc9afc8f858cd02eb73ad8d65d12fd))
+* **returns:** say when deposits are known only up to the latest statement ([7aa9ace](https://github.com/johnbuluba/stonksnitch/commit/7aa9ace015be797861c7013e896cb25701f6c5b9))
+* **server:** CSV cells starting with a tab or carriage return are guarded ([0de4b7a](https://github.com/johnbuluba/stonksnitch/commit/0de4b7a1745f37ec92001d8c6a796deda547f3e1))
+* **server:** drop clients that never finish a request or sit idle ([75bd99f](https://github.com/johnbuluba/stonksnitch/commit/75bd99f012df92d1821e3da7ac3cc24d67e39cd8))
+* **sinks:** Ghostfolio books tax given back as money back ([37f8c33](https://github.com/johnbuluba/stonksnitch/commit/37f8c3338954803d45d636394fc2596cb7768a79))
+* **sinks:** Wealthfolio knows the Mexican and more German exchanges ([d610655](https://github.com/johnbuluba/stonksnitch/commit/d610655442c7199c718e9d3dee209a7eee3d209b))
+* **sinks:** Wealthfolio moves an instrument off a listing that cannot be it ([47d96ec](https://github.com/johnbuluba/stonksnitch/commit/47d96ecb6e1b8889fb8b6ae74e6ff09ee3df316e))
+* **sinks:** Wealthfolio prices contracts by the broker's daily value ([ca4a4d7](https://github.com/johnbuluba/stonksnitch/commit/ca4a4d7009b1cead47c6d119504f0781fc84b487))
+* **sinks:** Wealthfolio takes only a listing on the instrument's market ([bbbdc60](https://github.com/johnbuluba/stonksnitch/commit/bbbdc6081db8fad1e5515e63867322064e04c00b))
+* **store:** record a migration as applied only once it has run ([0858389](https://github.com/johnbuluba/stonksnitch/commit/085838937279f40ffe1ca33c93483ef8d374506e))
+* **trading212:** keep the fees out of a trade's amount ([2b284fc](https://github.com/johnbuluba/stonksnitch/commit/2b284fc3d67c7bf45985cc94c64f35a2cb146d41))
+
 ## [0.19.2](https://github.com/johnbuluba/stonksnitch/compare/v0.19.1...v0.19.2) (2026-12-20)
 
 
