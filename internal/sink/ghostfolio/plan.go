@@ -287,7 +287,9 @@ func planHistory(held map[string]bool, rows []store.SinkRow, combine bool) plan 
 	}
 	for _, r := range taxes {
 		amount, _ := num(r.Amount)
-		if k, ok := p.dividend[taxKey(r)]; ok {
+		// Tax given back is money back, like a refunded fee: it must not
+		// add to the tax on the dividend.
+		if k, ok := p.dividend[taxKey(r)]; ok && amount.IsNegative() {
 			g := p.groups[k]
 			g.Fee = g.Fee.Add(amount.Abs())
 			continue

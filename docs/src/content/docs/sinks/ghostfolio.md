@@ -15,7 +15,7 @@ date. You no longer import CSV files by hand.
 | Buys and sells of shares, ETFs and crypto | `BUY` and `SELL`, with the trade's fee |
 | Dividends | `DIVIDEND`, one per holding and pay date, with the tax withheld as its fee |
 | Fees (overnight fees, stamp duty, spreads) | `FEE`, one per month |
-| Money back and interest | `INTEREST`, one per month, as Ghostfolio has no negative fee |
+| Money back (refunded fees, tax given back) and interest | `INTEREST`, one per month, as Ghostfolio has no negative fee |
 | Shares a corporate action moves, when the broker gives their number (Trading 212's and Interactive Brokers' splits and share handouts) | `SELL` of the old shares and `BUY` of the new, at the broker's price, which carries their cost across; shares handed out arrive at no cost |
 | A closed CFD | its result on the day it closed: `INTEREST` for a profit, `FEE` for a loss |
 | An option no longer held | its result on its last trade: `INTEREST` for a profit, `FEE` for a loss |

@@ -349,3 +349,18 @@ func TestPlanCountsACorporateActionWithoutInstrument(t *testing.T) {
 		t.Errorf("activities %d, skipped %v", len(p.Activities), p.Skipped)
 	}
 }
+
+// A broker that gives withheld tax back books it as positive tax: it is
+// money back, never more tax on the dividend.
+func TestPlanDoesNotAddTaxGivenBack(t *testing.T) {
+	div := row("1", "2025-03-01T09:00:00Z", "DIVIDEND", "STOCK", "US1", "", "", "USD", "10")
+	tax := row("2", "2025-03-01T09:00:01Z", "WHT", "STOCK", "US1", "", "", "USD", "-1.5")
+	back := row("3", "2025-03-01T09:00:02Z", "WHT", "STOCK", "US1", "", "", "USD", "1.5")
+	got := byKey(planHistory(nil, []store.SinkRow{div, tax, back}, false))
+	if d := got["a:1"]; d.Fee.String() != "1.5" {
+		t.Errorf("dividend %+v: the tax given back must not add to its fee", d)
+	}
+	if r := got["a:3:fees"]; r.Own != ownFees || r.Type != "INTEREST" || r.UnitPrice.String() != "1.5" {
+		t.Errorf("tax given back %+v: want it booked as money back, like a refunded fee", r)
+	}
+}
