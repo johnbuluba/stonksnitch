@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.2](https://github.com/johnbuluba/stonksnitch/compare/v0.20.1...v0.20.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/go-viper/mapstructure/v2 to v2.6.0 ([#28](https://github.com/johnbuluba/stonksnitch/issues/28)) ([8cae848](https://github.com/johnbuluba/stonksnitch/commit/8cae8482834557471d4912ccb02270d77791c603))
+
 ## [0.20.1](https://github.com/johnbuluba/stonksnitch/compare/v0.20.0...v0.20.1) (2026-12-21)
 
 
