@@ -15,7 +15,7 @@
     "astro": "7.5.3",
     "sharp": "0.35.6",
     "starlight-links-validator": "0.27.2",
-    "starlight-openapi": "0.27.2"
+    "starlight-openapi": "0.27.3"
   },
   "overrides": {
     "form-data": "^4.0.6",
